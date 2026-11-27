@@ -17,6 +17,7 @@ import {
   LogicalExplanationButton,
   BilingualLogicalPanel,
   InstructorReferenceBlock,
+  InstructorReferenceButton,
 } from './StudyContextPanels';
 
 interface ExamSimulatorProps {
@@ -32,6 +33,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
   const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D' | 'E'>>({});
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
   const [expandedLogicIds, setExpandedLogicIds] = useState<Record<string, boolean>>({});
+  const [expandedHintIds, setExpandedHintIds] = useState<Record<string, boolean>>({});
 
   // Timed Exam state
   const [examDurationMin, setExamDurationMin] = useState<number>(30);
@@ -77,12 +79,22 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
     setExpandedLogicIds((prev) => ({ ...prev, [templateId]: !prev[templateId] }));
   };
 
+  const toggleHint = (templateId: string) => {
+    setExpandedHintIds((prev) => ({ ...prev, [templateId]: !prev[templateId] }));
+  };
+
   const handleGenerateVariant = (templateId: string) => {
     setSeedMap((prev) => ({
       ...prev,
       [templateId]: (prev[templateId] ?? 1) + 1 + Math.floor(Math.random() * 17),
     }));
     setAnswers((prev) => {
+      const next = { ...prev };
+      delete next[templateId];
+      return next;
+    });
+    setExpandedHintIds((prev) => {
+      if (!prev[templateId]) return prev;
       const next = { ...prev };
       delete next[templateId];
       return next;
@@ -98,6 +110,8 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
     setSeedMap(nextSeeds);
     setAnswers({});
     setFlagged({});
+    setExpandedHintIds({});
+    setExpandedLogicIds({});
     setExamSubmitted(false);
     setExamRunning(false);
     setSecondsLeft(examDurationMin * 60);
@@ -107,6 +121,8 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
   const handleStartTimedExam = () => {
     setAnswers({});
     setFlagged({});
+    setExpandedHintIds({});
+    setExpandedLogicIds({});
     setExamSubmitted(false);
     setSecondsLeft(examDurationMin * 60);
     setExamRunning(true);
@@ -292,6 +308,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
             const isAnswered = Boolean(chosen);
             const isCorrect = chosen === q.correctLabel;
             const isLogicExpanded = Boolean(expandedLogicIds[q.templateId]);
+            const isHintExpanded = Boolean(expandedHintIds[q.templateId]);
             const selectedOpt = q.options.find((o) => o.label === chosen);
 
             return (
@@ -316,6 +333,10 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <InstructorReferenceButton
+                      expanded={isHintExpanded}
+                      onToggle={() => toggleHint(q.templateId)}
+                    />
                     <LogicalExplanationButton
                       expanded={isLogicExpanded}
                       onToggle={() => toggleLogic(q.templateId)}
@@ -335,8 +356,8 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                   <RichMathText text={q.prompt} />
                 </p>
 
-                {/* Embedded Instructor Reference */}
-                <InstructorReferenceBlock reference={q.instructorExample} />
+                {/* Collapsible Instructor Hint / Formula Reference (hidden by default) */}
+                {isHintExpanded && <InstructorReferenceBlock reference={q.instructorExample} />}
 
                 {/* Independent Bilingual Logical Explanation Panel (English first + Arabic toggle) */}
                 {isLogicExpanded && <BilingualLogicalPanel logic={q.logicalExplanation} />}
@@ -547,6 +568,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
               const chosen = answers[q.templateId];
               const isFlagged = Boolean(flagged[q.templateId]);
               const isLogicExpanded = Boolean(expandedLogicIds[q.templateId]);
+              const isHintExpanded = Boolean(expandedHintIds[q.templateId]);
 
               return (
                 <>
@@ -560,6 +582,11 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <InstructorReferenceButton
+                        expanded={isHintExpanded}
+                        onToggle={() => toggleHint(q.templateId)}
+                      />
+
                       <LogicalExplanationButton
                         expanded={isLogicExpanded}
                         onToggle={() => toggleLogic(q.templateId)}
@@ -594,8 +621,8 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                     <RichMathText text={q.prompt} />
                   </p>
 
-                  {/* Embedded Instructor Reference */}
-                  <InstructorReferenceBlock reference={q.instructorExample} />
+                  {/* Collapsible Instructor Hint / Formula Reference (hidden by default) */}
+                  {isHintExpanded && <InstructorReferenceBlock reference={q.instructorExample} />}
 
                   {/* Optional Bilingual Conceptual Intuition (No numerical spoilers) */}
                   {isLogicExpanded && <BilingualLogicalPanel logic={q.logicalExplanation} />}
@@ -853,6 +880,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
               const chosen = answers[q.templateId];
               const correct = chosen === q.correctLabel;
               const isLogicExpanded = Boolean(expandedLogicIds[q.templateId]);
+              const isHintExpanded = Boolean(expandedHintIds[q.templateId]);
 
               return (
                 <article
@@ -868,7 +896,11 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                       <span>{topic.title}</span>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                      <InstructorReferenceButton
+                        expanded={isHintExpanded}
+                        onToggle={() => toggleHint(q.templateId)}
+                      />
                       <LogicalExplanationButton
                         expanded={isLogicExpanded}
                         onToggle={() => toggleLogic(q.templateId)}
@@ -898,7 +930,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                     <RichMathText text={q.prompt} />
                   </p>
 
-                  <InstructorReferenceBlock reference={q.instructorExample} />
+                  {isHintExpanded && <InstructorReferenceBlock reference={q.instructorExample} />}
 
                   {isLogicExpanded && <BilingualLogicalPanel logic={q.logicalExplanation} />}
 

@@ -33,6 +33,37 @@ export const InstructorReferenceBlock: React.FC<InstructorReferenceBlockProps> =
   );
 };
 
+interface InstructorReferenceButtonProps {
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+export const InstructorReferenceButton: React.FC<InstructorReferenceButtonProps> = ({
+  expanded,
+  onToggle,
+}) => {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={expanded}
+      className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+        expanded
+          ? 'bg-slate-800 text-white border-slate-800'
+          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-slate-950 hover:border-slate-300'
+      }`}
+    >
+      <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span>{expanded ? 'Hide Hint / Reference' : 'Show Hint / Formula Reference'}</span>
+      {expanded ? (
+        <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      ) : (
+        <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      )}
+    </button>
+  );
+};
+
 interface LogicalExplanationButtonProps {
   expanded: boolean;
   onToggle: () => void;
