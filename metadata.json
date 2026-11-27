@@ -1,0 +1,6 @@
+{
+  "name": "Advanced Corporate Finance",
+  "description": "Modular academic finance workbench featuring KaTeX formula sheets, decision rules, solved problem bank with Arabic logical explanations, and algorithmic exam simulator for Midterm 2 and the full corporate finance curriculum.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
