@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   RefreshCw,
   Clock,
@@ -9,8 +9,15 @@ import {
   RotateCcw,
   Award,
   AlertTriangle,
+  Shuffle,
+  X,
 } from 'lucide-react';
-import { ExamQuestionTemplate, GeneratedQuestionInstance, TopicId } from '../types/finance';
+import {
+  CoreExamPatternId,
+  ExamQuestionTemplate,
+  GeneratedQuestionInstance,
+  TopicId,
+} from '../types/finance';
 import { TOPIC_MAP } from '../data/curriculum';
 import { MathFormula, RichMathText } from './MathText';
 import {
@@ -22,18 +29,32 @@ import {
 
 interface ExamSimulatorProps {
   templates: ExamQuestionTemplate[];
+  allCoreTemplates: ExamQuestionTemplate[];
   moduleTitle: string;
+  selectedTopic: TopicId | 'all';
 }
 
 type SimulatorMode = 'practice' | 'timed';
 
-export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleTitle }) => {
+const CORE_PATTERN_ORDER: CoreExamPatternId[] = [1, 2, 3, 4, 5, 6];
+
+export const ExamSimulator: React.FC<ExamSimulatorProps> = ({
+  templates,
+  allCoreTemplates,
+  moduleTitle,
+  selectedTopic,
+}) => {
   const [mode, setMode] = useState<SimulatorMode>('practice');
   const [seedMap, setSeedMap] = useState<Record<string, number>>({});
   const [answers, setAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D' | 'E'>>({});
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
   const [expandedLogicIds, setExpandedLogicIds] = useState<Record<string, boolean>>({});
   const [expandedHintIds, setExpandedHintIds] = useState<Record<string, boolean>>({});
+
+  // Focused 6-Question Mock Exam state (1 randomized variant per core pattern 1–6)
+  const [mockTemplateIds, setMockTemplateIds] = useState<string[] | null>(null);
+  const [mockDrawCount, setMockDrawCount] = useState<number>(0);
+  const prevTopicRef = useRef<TopicId | 'all'>(selectedTopic);
 
   // Timed Exam state
   const [examDurationMin, setExamDurationMin] = useState<number>(30);
@@ -42,9 +63,28 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
   const [secondsLeft, setSecondsLeft] = useState<number>(30 * 60);
   const [activeIndex, setActiveIndex] = useState<number>(0);
 
+  // If user actively changes the topic filter bar, exit the 6-question mock so their filter applies immediately
+  useEffect(() => {
+    if (prevTopicRef.current !== selectedTopic) {
+      prevTopicRef.current = selectedTopic;
+      setMockTemplateIds(null);
+    }
+  }, [selectedTopic]);
+
+  const activeTemplates = useMemo(() => {
+    if (!mockTemplateIds) return templates;
+    const byId = new Map(allCoreTemplates.map((t) => [t.id, t]));
+    const resolved = mockTemplateIds
+      .map((id) => byId.get(id))
+      .filter((t): t is ExamQuestionTemplate => Boolean(t));
+    return resolved.length > 0 ? resolved : templates;
+  }, [mockTemplateIds, allCoreTemplates, templates]);
+
+  const isSixQuestionMock = mockTemplateIds !== null;
+
   const questions: GeneratedQuestionInstance[] = useMemo(() => {
-    return templates.map((tpl) => tpl.generate(seedMap[tpl.id] ?? 1));
-  }, [templates, seedMap]);
+    return activeTemplates.map((tpl) => tpl.generate(seedMap[tpl.id] ?? 1));
+  }, [activeTemplates, seedMap]);
 
   useEffect(() => {
     if (activeIndex >= questions.length) {
@@ -102,9 +142,9 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
   };
 
   const handleGenerateFreshSet = () => {
-    const nextSeeds: Record<string, number> = {};
+    const nextSeeds: Record<string, number> = { ...seedMap };
     const baseBump = Math.floor(Math.random() * 500) + 10;
-    templates.forEach((tpl, idx) => {
+    activeTemplates.forEach((tpl, idx) => {
       nextSeeds[tpl.id] = (seedMap[tpl.id] ?? 1) + baseBump + idx * 7;
     });
     setSeedMap(nextSeeds);
@@ -115,6 +155,63 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
     setExamSubmitted(false);
     setExamRunning(false);
     setSecondsLeft(examDurationMin * 60);
+    setActiveIndex(0);
+  };
+
+  const handleSimulateSixQuestionExam = (launchTimed?: boolean) => {
+    const pickedIds: string[] = [];
+    const nextSeeds: Record<string, number> = { ...seedMap };
+    const baseBump = Math.floor(Math.random() * 600) + 17;
+
+    CORE_PATTERN_ORDER.forEach((patternNum, idx) => {
+      const candidates = allCoreTemplates.filter((t) => t.corePattern === patternNum);
+      if (candidates.length === 0) return;
+
+      let chosen: ExamQuestionTemplate;
+      if (patternNum === 6) {
+        // Balance 50/50 between Pattern 6A (Leverage DTL/DFL) and Pattern 6B (Lease vs. Purchase NAL)
+        const levPool = candidates.filter((t) => t.topicId === 'leverage_dtl_dfl');
+        const nalPool = candidates.filter((t) => t.topicId === 'lease_vs_purchase');
+        const useNal = nalPool.length > 0 && (levPool.length === 0 || Math.random() < 0.5);
+        const subPool = useNal ? nalPool : levPool;
+        chosen = subPool[Math.floor(Math.random() * subPool.length)];
+      } else {
+        chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      }
+
+      pickedIds.push(chosen.id);
+      nextSeeds[chosen.id] = (seedMap[chosen.id] ?? 1) + baseBump + idx * 13;
+    });
+
+    setMockTemplateIds(pickedIds);
+    setMockDrawCount((c) => c + 1);
+    setSeedMap(nextSeeds);
+    setAnswers({});
+    setFlagged({});
+    setExpandedHintIds({});
+    setExpandedLogicIds({});
+    setActiveIndex(0);
+
+    const shouldRunTimed = launchTimed ?? mode === 'timed';
+    if (shouldRunTimed) {
+      setMode('timed');
+      setExamSubmitted(false);
+      setSecondsLeft(examDurationMin * 60);
+      setExamRunning(true);
+    } else {
+      setExamSubmitted(false);
+      setExamRunning(false);
+    }
+  };
+
+  const handleExitSixQuestionMock = () => {
+    setMockTemplateIds(null);
+    setAnswers({});
+    setFlagged({});
+    setExpandedHintIds({});
+    setExpandedLogicIds({});
+    setExamSubmitted(false);
+    setExamRunning(false);
     setActiveIndex(0);
   };
 
@@ -206,11 +303,28 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
             Exam &amp; Practice Simulator
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 mt-0.5 tabular-nums">
-            {questions.length} five-option MCQ questions · Algorithmic variant engine active
+            {isSixQuestionMock
+              ? `6-Question Mock Exam (Draw #${mockDrawCount}) · 1 randomized variant per core pattern`
+              : `${questions.length} pattern-locked 5-option MCQs · Strict Midterm 2 variant engine`}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {allCoreTemplates.length >= 6 && (
+            <button
+              type="button"
+              onClick={() => handleSimulateSixQuestionExam()}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isSixQuestionMock
+                  ? 'bg-[#0B1526] text-white border-[#0B1526] hover:bg-slate-800'
+                  : 'bg-[#1D4ED8] text-white border-[#1D4ED8] hover:bg-[#1E40AF]'
+              }`}
+            >
+              <Shuffle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              Simulate 6-Question Exam (1 per Core Topic)
+            </button>
+          )}
+
           <div
             role="tablist"
             aria-label="Simulator Mode"
@@ -261,6 +375,54 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
           </button>
         </div>
       </div>
+
+      {/* Active 6-Question Mock Exam Status Strip */}
+      {isSixQuestionMock && (
+        <div className="mb-4 px-4 py-3 bg-[#0B1526] text-white rounded-xl flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold tracking-tight">
+              6-Question Mock Midterm Active — Patterns 1–6 (1 Randomized Variant Each)
+            </div>
+            <div className="text-[11px] text-slate-300 mt-0.5 font-mono">
+              {questions
+                .map((q, i) => `Q${i + 1}: ${q.patternLabel?.replace(/^Pattern /, 'P') ?? TOPIC_MAP[q.topicId].shortTitle}`)
+                .join(' · ')}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {mode === 'practice' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('timed');
+                  handleStartTimedExam();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#1D4ED8] hover:bg-blue-600 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+                Run as Timed Exam ({examDurationMin}m)
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleSimulateSixQuestionExam(mode === 'timed' && examRunning)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+              Draw New 6-Question Set
+            </button>
+            <button
+              type="button"
+              onClick={handleExitSixQuestionMock}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              Exit Mock
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* PRACTICE MODE VIEW */}
       {mode === 'practice' && (
@@ -323,7 +485,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                         Q{String(index + 1).padStart(2, '0')}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{topic.title}</span>
+                      <span>{q.patternLabel ?? topic.title}</span>
                       <span aria-hidden="true">·</span>
                       <span>{q.difficulty}</span>
                       <span aria-hidden="true">·</span>
@@ -363,7 +525,13 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                 {isLogicExpanded && <BilingualLogicalPanel logic={q.logicalExplanation} />}
 
                 {/* Options A–E */}
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                <div
+                  className={`mt-4 grid gap-2.5 ${
+                    q.options.some((o) => o.text.length > 14)
+                      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+                  }`}
+                >
                   {q.options.map((opt) => {
                     const selected = chosen === opt.label;
                     let btnStyle =
@@ -389,7 +557,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                         <span className="w-6 h-6 rounded border border-current/25 flex items-center justify-center text-xs font-mono font-bold shrink-0">
                           {opt.label}
                         </span>
-                        <span className="text-xs sm:text-sm font-mono font-medium tabular-nums truncate">
+                        <span className="text-xs sm:text-sm font-mono font-medium tabular-nums leading-snug">
                           {opt.text}
                         </span>
                       </button>
@@ -543,8 +711,18 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
               className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-              Start Timed Exam
+              Start Timed Exam ({questions.length} Qs)
             </button>
+            {allCoreTemplates.length >= 6 && (
+              <button
+                type="button"
+                onClick={() => handleSimulateSixQuestionExam(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0B1526] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+                Simulate 6-Question Exam (1 per Core Topic)
+              </button>
+            )}
             <button
               type="button"
               onClick={handleGenerateFreshSet}
@@ -578,7 +756,7 @@ export const ExamSimulator: React.FC<ExamSimulatorProps> = ({ templates, moduleT
                         Question {activeIndex + 1} of {questions.length}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{topic.title}</span>
+                      <span>{q.patternLabel ?? topic.title}</span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">

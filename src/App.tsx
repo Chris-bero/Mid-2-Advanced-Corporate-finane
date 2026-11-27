@@ -74,6 +74,11 @@ export default function App() {
     });
   }, [moduleTopicIds, selectedTopic]);
 
+  const allCoreExamTemplates = useMemo(
+    () => EXAM_QUESTION_TEMPLATES.filter((q) => q.corePattern !== undefined),
+    []
+  );
+
   const handlePrintCheatSheet = () => {
     if (activeTab !== 'formulas') {
       setActiveTab('formulas');
@@ -356,7 +361,9 @@ export default function App() {
           {activeTab === 'exam' && (
             <ExamSimulator
               templates={filteredExamTemplates}
+              allCoreTemplates={allCoreExamTemplates}
               moduleTitle={moduleConfig.name}
+              selectedTopic={selectedTopic}
             />
           )}
         </div>

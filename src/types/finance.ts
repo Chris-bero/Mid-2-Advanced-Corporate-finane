@@ -118,10 +118,14 @@ export interface ExamOption {
   distractorNote?: string;
 }
 
+export type CoreExamPatternId = 1 | 2 | 3 | 4 | 5 | 6;
+
 export interface GeneratedQuestionInstance {
   templateId: string;
   variantSeed: number;
   topicId: TopicId;
+  corePattern?: CoreExamPatternId;
+  patternLabel?: string;
   title: string;
   difficulty: 'Core' | 'Intermediate' | 'Exam Challenge';
   prompt: string;
@@ -136,6 +140,8 @@ export interface GeneratedQuestionInstance {
 export interface ExamQuestionTemplate {
   id: string;
   topicId: TopicId;
+  corePattern?: CoreExamPatternId;
+  patternLabel?: string;
   title: string;
   difficulty: 'Core' | 'Intermediate' | 'Exam Challenge';
   generate: (seed: number) => GeneratedQuestionInstance;

@@ -36,6 +36,10 @@ function fmtPct(val: number, decimals = 2): string {
   return `${val.toFixed(decimals)}%`;
 }
 
+function fmtInt(val: number): string {
+  return Math.round(val).toLocaleString('en-US');
+}
+
 interface CandidateOption {
   value: number;
   note?: string;
@@ -97,388 +101,551 @@ function buildOptions(
   return { options, correctLabel };
 }
 
+interface CustomTextOption {
+  text: string;
+  note?: string;
+}
+
+function buildTextOptions(
+  correctText: string,
+  distractors: CustomTextOption[],
+  fallbacks: string[],
+  rng: () => number
+): { options: ExamOption[]; correctLabel: 'A' | 'B' | 'C' | 'D' | 'E' } {
+  const used = new Set<string>([correctText]);
+  const finalItems: { text: string; isCorrect: boolean; distractorNote?: string }[] = [
+    { text: correctText, isCorrect: true },
+  ];
+
+  for (const d of distractors) {
+    if (finalItems.length >= 5) break;
+    if (!used.has(d.text)) {
+      used.add(d.text);
+      finalItems.push({ text: d.text, isCorrect: false, distractorNote: d.note });
+    }
+  }
+
+  for (const fb of fallbacks) {
+    if (finalItems.length >= 5) break;
+    if (!used.has(fb)) {
+      used.add(fb);
+      finalItems.push({ text: fb, isCorrect: false, distractorNote: 'Close numerical distractor' });
+    }
+  }
+
+  for (let i = finalItems.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [finalItems[i], finalItems[j]] = [finalItems[j], finalItems[i]];
+  }
+
+  const fixedLabels: ('A' | 'B' | 'C' | 'D' | 'E')[] = ['A', 'B', 'C', 'D', 'E'];
+  let correctLabel: 'A' | 'B' | 'C' | 'D' | 'E' = 'A';
+
+  const options: ExamOption[] = finalItems.map((item, idx) => {
+    const label = fixedLabels[idx];
+    if (item.isCorrect) correctLabel = label;
+    return {
+      label,
+      text: item.text,
+      isCorrect: item.isCorrect,
+      distractorNote: item.distractorNote,
+    };
+  });
+
+  return { options, correctLabel };
+}
+
 export const EXAM_QUESTION_TEMPLATES: ExamQuestionTemplate[] = [
-  // 1A: Rights Offerings — Ex-Rights Price
+  // ============================================================================
+  // PATTERN 1 — RIGHTS OFFERINGS (Mirrors NovaTech, Zenith, Atlas)
+  // Given: Old Shares, Investor Shares (or Ownership %), New Shares Issued,
+  //        Subscription Price (S), Market Price (M)
+  // Ask: Investor's New Shares, Value of One Right (R), and/or Ex-Rights Price (P_ex)
+  // ============================================================================
   {
     id: 'q-rights-exprice',
     topicId: 'rights_offerings',
-    title: 'Ex-Rights Share Price Valuation',
+    corePattern: 1,
+    patternLabel: 'Pattern 1 · Rights Offerings',
+    title: 'Rights Offering — Ex-Rights Price & Value of One Right',
     difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
       const rng = createRng(seed * 97 + 11);
-      const nOldMillions = pick(rng, [2, 3, 4, 5, 6]);
-      const N = pick(rng, [3, 4, 5, 6]);
-      const M = pick(rng, [36, 42, 48, 54, 60, 72]);
-      const discount = pick(rng, [6, 8, 10, 12]);
+      const company = pick(rng, [
+        'NovaTech Industries',
+        'Zenith Corp.',
+        'Atlas Materials',
+        'Vanguard Systems',
+        'Meridian Industrial',
+      ]);
+      const investor = pick(rng, ['Layla', 'Omar', 'Fatima', 'Nadia', 'Karim']);
+      const N = pick(rng, [3, 4, 5, 6, 8, 10]);
+      const nNewK = pick(rng, [200, 300, 400, 500, 600]);
+      const nNew = nNewK * 1_000;
+      const nOld = nNew * N;
+      const ownershipPct = pick(rng, [5, 10, 15, 20]);
+      const investorShares = Math.round(nOld * (ownershipPct / 100));
+      const investorNewShares = Math.round(investorShares / N);
+
+      const M = pick(rng, [18, 20, 24, 28, 30, 36, 42]);
+      const discount = pick(rng, [6, 7, 8, 10, 12]);
       const S = M - discount;
-      const nOld = nOldMillions * 1_000_000;
-      const nNew = nOld / N;
-      const funds = nNew * S;
 
       const pEx = (N * M + S) / (N + 1);
-      const R = M - pEx;
+      const R = (M - S) / (N + 1);
 
-      const d1 = (N * M + S) / N;
-      const d2 = M - (M - S) / N;
-      const d3 = (M + S) / 2;
-      const d4 = pEx - R;
+      const rWrongN = (M - S) / N;
+      const pExWrongN = M - rWrongN;
+      const pExAvg = (M + S) / 2;
+      const rAvg = M - pExAvg;
+      const rWrongN2 = (M - S) / (N + 2);
+      const pExWrongN2 = M - rWrongN2;
+      const pExTwice = pEx - R;
 
-      const { options, correctLabel } = buildOptions(
-        pEx,
+      const { options, correctLabel } = buildTextOptions(
+        `P_ex ${fmtMoney(pEx, 2)} · R = ${fmtMoney(R, 2)}`,
         [
-          { value: d2, note: 'Used \\(R = (M - S)/N\\) instead of \\((M - S)/(N + 1)\\)' },
-          { value: d3, note: 'Took unweighted average \\((M + S)/2\\)' },
-          { value: d4, note: 'Subtracted the right value \\(R\\) twice' },
-          { value: d1 > M ? M - R * 0.65 : d1, note: 'Denominator mismatch in weighted average' },
+          {
+            text: `P_ex ${fmtMoney(pExWrongN, 2)} · R = ${fmtMoney(rWrongN, 2)}`,
+            note: 'Divided \\((M - S)\\) by \\(N\\) instead of \\((N + 1)\\) for a cum-rights share',
+          },
+          {
+            text: `P_ex ${fmtMoney(pExAvg, 2)} · R = ${fmtMoney(rAvg, 2)}`,
+            note: 'Used unweighted midpoint \\((M + S)/2\\) instead of weighting by \\(N\\) old shares',
+          },
+          {
+            text: `P_ex ${fmtMoney(pExWrongN2, 2)} · R = ${fmtMoney(rWrongN2, 2)}`,
+            note: 'Used \\((N + 2)\\) instead of \\((N + 1)\\) in the denominator',
+          },
+          {
+            text: `P_ex ${fmtMoney(pExTwice, 2)} · R = ${fmtMoney(R, 2)}`,
+            note: 'Subtracted the right value \\(R\\) twice from the market price \\(M\\)',
+          },
         ],
-        (v) => fmtMoney(v, 2),
-        rng,
-        0.55
+        [
+          `P_ex ${fmtMoney(pEx + 0.65, 2)} · R = ${fmtMoney(Math.max(0.25, R - 0.65), 2)}`,
+          `P_ex ${fmtMoney(pEx - 0.75, 2)} · R = ${fmtMoney(R + 0.75, 2)}`,
+        ],
+        rng
       );
 
       return {
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `A corporation has ${nOld.toLocaleString('en-US')} shares outstanding trading rights-on at \\(M\\) = ${fmtMoney(M, 2)}. To raise ${fmtMoney(funds, 0)} in new equity, it announces a rights offering at a subscription price of \\(S\\) = ${fmtMoney(S, 2)}. What is the theoretical ex-rights share price \\(P_{\\text{ex}}\\)?`,
+        prompt: `${company} has ${fmtInt(nOld)} shares outstanding trading rights-on at \\(M\\) = ${fmtMoney(M, 2)} per share. ${investor} owns ${fmtInt(investorShares)} shares (${ownershipPct}% ownership). The firm announces a rights offering of ${fmtInt(nNew)} new shares at a subscription price of \\(S\\) = ${fmtMoney(S, 2)} per share. What are the theoretical ex-rights share price (\\(P_{\\text{ex}}\\)) and the value of one right (\\(R\\))?`,
         instructorExample: {
-          title: 'Revision Reference — Weighted Average Ex-Rights Pricing',
+          title: 'Midterm 2 Deck Reference — NovaTech / Zenith / Atlas Pattern',
           summary:
-            'In Problem 1A ($48.00 stock raising $20,000,000 at \\(S\\) = $40.00 across 2,000,000 old shares), \\(N = 4\\) rights are needed per new share, yielding \\(P_{\\text{ex}}\\) = $46.40 and \\(R\\) = $1.60.',
-          formulaAnchorLatex: 'P_{\\text{ex}} = \\frac{N \\cdot M + S}{N + 1}, \\qquad M - P_{\\text{ex}} = R',
+            'In NovaTech Industries (2,400,000 old shares, Layla 360,000 / 15%, 400,000 new shares at \\(S\\) = $18, \\(M\\) = $30), \\(N = 6\\), giving \\(P_{\\text{ex}}\\) = $28.29 and \\(R\\) = $1.71 (check: \\(M - P_{\\text{ex}} = R\\)).',
+          formulaAnchorLatex:
+            'N = \\frac{N_{\\text{old}}}{N_{\\text{new}}}, \\qquad P_{\\text{ex}} = \\frac{N \\cdot M + S}{N + 1}, \\qquad R = \\frac{M - S}{N + 1} = M - P_{\\text{ex}}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'Issuing new shares at a discounted subscription price \\(S < M\\) blends lower-priced new equity with higher-priced existing shares, so the post-offering share price naturally settles at their weighted average.',
+              'Issuing new shares at a discounted subscription price \\(S < M\\) blends cheaper new shares into the existing pool, lowering the post-offering share price to \\(P_{\\text{ex}}\\) while granting each existing share one right worth \\(R\\) that exactly offsets the price drop.',
             whyFormula:
-              'Every \\(N\\) existing shares worth \\(M\\) are paired with 1 new share worth \\(S\\), creating \\((N + 1)\\) total shares that divide the combined value.',
+              'First divide old shares by new shares to find \\(N\\) rights required per new share. Because every \\(N\\) existing shares worth \\(M\\) combine with 1 new share worth \\(S\\), divide their combined value by \\((N + 1)\\) total shares.',
             howItConnects:
-              'First divide target funds by \\(S\\) to find new shares, then compute \\(N = N_{\\text{old}} / N_{\\text{new}}\\), and finally plug \\(N\\), \\(M\\), and \\(S\\) into the weighted-average ex-rights formula.',
+              `Always verify the no-arbitrage identity \\(M - P_{\\text{ex}} = R\\). Note also that ${investor}’s ${ownershipPct}% stake entitles them to buy ${fmtInt(investorNewShares)} new shares if exercising all rights.`,
           },
           ar: {
             intuition:
-              'بعد إصدار أسهم جديدة بسعر اكتتاب مخفض \\(S\\) أقل من سعر السوق \\(M\\)، ينخفض السعر النظري للسهم تلقائياً إلى متوسط مرجّح يجمع بين قيمة الأسهم القديمة وقيمة السهم الجديد.',
+              'إصدار أسهم جديدة بسعر اكتتاب مخفض \\(S\\) أقل من سعر السوق \\(M\\) يمزج أسهماً أرخص مع الأسهم القائمة، فينخفض السعر النظري بعد الطرح إلى \\(P_{\\text{ex}}\\) بينما يحصل كل سهم قديم على حق بقيمة \\(R\\) يعوّض هذا الانخفاض تماماً.',
             whyFormula:
-              'لأن كل \\(N\\) أسهم قديمة بسعر \\(M\\) يقابلها سهم جديد واحد بسعر \\(S\\)، يصبح المقام دائماً \\(N + 1\\) وهو إجمالي الأسهم بعد الاكتتاب.',
+              'نقسم أولاً عدد الأسهم القديمة على الجديدة لنعرف \\(N\\) (عدد الحقوق المطلوبة لكل سهم جديد). ولأن كل \\(N\\) أسهم قديمة بسعر \\(M\\) يقابلها سهم جديد بسعر \\(S\\)، يكون المقام دائماً \\((N + 1)\\).',
             howItConnects:
-              'احسب أولاً عدد الأسهم الجديدة بقسمة التمويل المطلوب على \\(S\\)، ثم أوجد \\(N = N_{\\text{old}} / N_{\\text{new}}\\)، ثم طبّق معادلة المتوسط المرجّح للوصول إلى \\(P_{\\text{ex}}\\).',
+              `تحقق دائماً من معادلة التكافؤ \\(M - P_{\\text{ex}} = R\\). وتُظهر البيانات أيضاً أن حصة المستثمر (${ownershipPct}%) تتيح له شراء ${fmtInt(investorNewShares)} سهماً جديداً عند ممارسة كامل حقوقه.`,
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Determine New Shares & Rights Ratio',
-            explanation:
-              'Divide target funds by subscription price \\(S\\) to find new shares, then divide old shares by new shares to get \\(N\\).',
-            formulaLatex: `N_{\\text{new}} = \\frac{${fmtMoneyLatex(funds, 0)}}{${fmtMoneyLatex(S, 2)}} = ${nNew.toLocaleString('en-US', { maximumFractionDigits: 0 })}, \\qquad N = \\frac{${nOld.toLocaleString('en-US')}}{${nNew.toLocaleString('en-US', { maximumFractionDigits: 0 })}} = ${N}`,
+            title: 'Compute Rights Required per New Share (N)',
+            explanation: 'Divide existing shares by new shares issued in the rights offering.',
+            formulaLatex: `N = \\frac{N_{\\text{old}}}{N_{\\text{new}}} = \\frac{${fmtInt(nOld)}}{${fmtInt(nNew)}} = ${N}\\text{ rights per new share}`,
           },
           {
-            title: 'Compute Theoretical Ex-Rights Share Price',
-            explanation:
-              'Weight \\(N\\) existing shares at \\(M\\) and 1 new share at \\(S\\) across \\((N + 1)\\) total shares.',
+            title: 'Calculate Theoretical Ex-Rights Share Price (P_ex)',
+            explanation: 'Weight \\(N\\) existing shares at \\(M\\) with 1 new share at \\(S\\) across \\((N + 1)\\) shares.',
             formulaLatex: `P_{\\text{ex}} = \\frac{N \\cdot M + S}{N + 1} = \\frac{${N}(${fmtMoneyLatex(M, 2)}) + ${fmtMoneyLatex(S, 2)}}{${N} + 1} = ${fmtMoneyLatex(pEx, 2)}`,
           },
           {
-            title: 'Verify Parity Check',
-            explanation: 'Confirm \\(M - P_{\\text{ex}} = R = (M - S)/(N + 1)\\).',
-            formulaLatex: `R = ${fmtMoneyLatex(M, 2)} - ${fmtMoneyLatex(pEx, 2)} = ${fmtMoneyLatex(R, 2)} = \\frac{${fmtMoneyLatex(M, 2)} - ${fmtMoneyLatex(S, 2)}}{${N + 1}} \\quad \\checkmark`,
+            title: 'Compute Value of One Right (R) & Verify Parity',
+            explanation: `Confirm \\(M - P_{\\text{ex}} = R\\). (${investor} can also buy ${fmtInt(investorShares)} / ${N} = ${fmtInt(investorNewShares)} new shares to maintain ${ownershipPct}% ownership.)`,
+            formulaLatex: `R = \\frac{M - S}{N + 1} = \\frac{${fmtMoneyLatex(M, 2)} - ${fmtMoneyLatex(S, 2)}}{${N + 1}} = ${fmtMoneyLatex(R, 2)} = ${fmtMoneyLatex(M, 2)} - ${fmtMoneyLatex(pEx, 2)} \\quad \\checkmark`,
           },
         ],
-        keyTakeaway: `Always divide by \\((N + 1) = ${N + 1}\\) when starting from the cum-rights price \\(M\\).`,
+        keyTakeaway: `Always divide by \\((N + 1) = ${N + 1}\\) when starting from the cum-rights market price \\(M\\), and confirm \\(M - P_{\\text{ex}} = R\\).`,
       };
     },
   },
 
-  // 1B: Rights Offerings — Value of One Right
   {
-    id: 'q-rights-value',
+    id: 'q-rights-investor',
     topicId: 'rights_offerings',
-    title: 'Theoretical Value of One Right',
-    difficulty: 'Intermediate',
+    corePattern: 1,
+    patternLabel: 'Pattern 1 · Rights Offerings',
+    title: 'Rights Offering — Investor’s New Shares & Right Value (R)',
+    difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
       const rng = createRng(seed * 131 + 23);
-      const M = pick(rng, [34, 45, 52, 64, 78, 85]);
-      const spread = pick(rng, [7, 9, 12, 14, 15, 18]);
-      const S = M - spread;
-      const N = pick(rng, [3, 4, 5, 6, 7]);
+      const company = pick(rng, [
+        'Zenith Corp.',
+        'Atlas Materials',
+        'NovaTech Industries',
+        'Helios Industrial',
+        'Beacon Robotics',
+      ]);
+      const investor = pick(rng, ['Omar', 'Fatima', 'Layla', 'Tariq', 'Salma']);
+      const N = pick(rng, [3, 4, 5, 6, 8, 10]);
+      const nNewK = pick(rng, [300, 400, 500, 600, 800]);
+      const nNew = nNewK * 1_000;
+      const nOld = nNew * N;
+      const ownershipPct = pick(rng, [5, 10, 15, 20]);
+      const investorShares = Math.round(nOld * (ownershipPct / 100));
+      const investorNewShares = Math.round(investorShares / N);
+
+      const M = pick(rng, [15, 20, 25, 30, 35, 40]);
+      const discount = pick(rng, [5, 7, 8, 10, 12]);
+      const S = M - discount;
 
       const R = (M - S) / (N + 1);
       const pEx = M - R;
 
-      const d1 = (M - S) / N;
-      const d2 = (M - S) / (N - 1);
-      const d3 = (M - S) / (N + 2);
-      const d4 = (pEx - S) / (N + 1);
+      const rWrongN = (M - S) / N;
+      const rWrongN2 = (M - S) / (N + 2);
+      const wrongSharesN1 = Math.round(investorShares / (N + 1));
+      const wrongSharesDiluted = Math.round(investorShares * (nNew / (nOld + nNew)));
 
-      const { options, correctLabel } = buildOptions(
-        R,
+      const { options, correctLabel } = buildTextOptions(
+        `${fmtInt(investorNewShares)} sh · R = ${fmtMoney(R, 2)}`,
         [
-          { value: d1, note: 'Divided \\((M - S)\\) by \\(N\\) instead of \\((N + 1)\\)' },
-          { value: d4, note: 'Used \\((P_{\\text{ex}} - S)/(N + 1)\\) instead of \\((P_{\\text{ex}} - S)/N\\)' },
-          { value: d3, note: 'Divided by \\((N + 2)\\)' },
-          { value: d2, note: 'Divided by \\((N - 1)\\)' },
+          {
+            text: `${fmtInt(investorNewShares)} sh · R = ${fmtMoney(rWrongN, 2)}`,
+            note: 'Used \\(R = (M - S)/N\\) instead of \\((M - S)/(N + 1)\\)',
+          },
+          {
+            text: `${fmtInt(wrongSharesN1)} sh · R = ${fmtMoney(R, 2)}`,
+            note: 'Divided investor’s rights by \\((N + 1)\\) instead of \\(N\\) to find new shares',
+          },
+          {
+            text: `${fmtInt(wrongSharesDiluted)} sh · R = ${fmtMoney(rWrongN, 2)}`,
+            note: 'Used post-offering share count for investor entitlement and \\(N\\) for right value',
+          },
+          {
+            text: `${fmtInt(investorNewShares)} sh · R = ${fmtMoney(rWrongN2, 2)}`,
+            note: 'Divided discount \\((M - S)\\) by \\((N + 2)\\)',
+          },
         ],
-        (v) => fmtMoney(v, 2),
-        rng,
-        0.35
+        [
+          `${fmtInt(Math.round(investorNewShares * 1.2))} sh · R = ${fmtMoney(R, 2)}`,
+          `${fmtInt(investorNewShares)} sh · R = ${fmtMoney(R + 0.5, 2)}`,
+        ],
+        rng
       );
 
       return {
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `Shares of Vertex Materials currently trade rights-on at \\(M\\) = ${fmtMoney(M, 2)}. Shareholders are offered 1 new share at a subscription price of \\(S\\) = ${fmtMoney(S, 2)} for every \\(N = ${N}\\) rights held. Ignoring taxes and transaction costs, what is the theoretical value of one right \\(R\\)?`,
+        prompt: `${company} has ${fmtInt(nOld)} shares outstanding trading at \\(M\\) = ${fmtMoney(M, 2)}. ${investor} holds ${fmtInt(investorShares)} shares (${ownershipPct}% of the company). ${company} issues ${fmtInt(nNew)} new shares through a rights offering at \\(S\\) = ${fmtMoney(S, 2)} per share. How many new shares can ${investor} purchase to preserve their ${ownershipPct}% stake, and what is the value of one right (\\(R\\))?`,
         instructorExample: {
-          title: 'Revision Reference — Cum-Rights vs. Ex-Rights Formula',
+          title: 'Midterm 2 Deck Reference — Zenith Corp. & Atlas Materials',
           summary:
-            'In Problem 1B (\\(M\\) = $62.00, \\(S\\) = $50.00, \\(N = 5\\)), dividing the $12.00 discount by \\(N + 1 = 6\\) gives \\(R\\) = $2.00 directly, matching \\((P_{\\text{ex}} - S)/N = (\\$60 - \\$50)/5\\) = $2.00.',
-          formulaAnchorLatex: 'R = \\frac{M - S}{N + 1} = \\frac{P_{\\text{ex}} - S}{N}',
+            'In Zenith Corp. (5,000,000 old, Omar 250,000 / 5%, 500,000 new at $12, $20 market), \\(N = 10\\), Omar buys 250,000 / 10 = 25,000 new shares (5% × 500,000), and \\(R = (\\$20 - \\$12)/11 = \\$0.73\\).',
+          formulaAnchorLatex:
+            '\\text{Investor New Shares} = \\frac{\\text{Investor Shares}}{N} = \\text{Ownership \\%} \\times N_{\\text{new}}, \\qquad R = \\frac{M - S}{N + 1}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'A single right is a coupon capturing a slice of the discount available on a new share. Because the stock is still trading cum-rights at \\(M\\), the market price itself still carries one attached right.',
+              `Every existing share receives exactly 1 right, and it takes \\(N\\) rights to subscribe to 1 new share. So an investor who owns ${ownershipPct}% of the firm automatically gets enough rights to buy ${ownershipPct}% of the new issue.`,
             whyFormula:
-              'Starting from the cum-rights price \\(M\\) requires dividing \\((M - S)\\) by \\((N + 1)\\) to account for the right embedded inside \\(M\\); once the stock goes ex-rights at \\(P_{\\text{ex}}\\), you divide by \\(N\\).',
+              `Divide the investor’s rights (${fmtInt(investorShares)}) by \\(N = ${N}\\) (NOT \\(N + 1\\)) to find their new share entitlement; meanwhile, divide the per-share discount \\((M - S)\\) by \\((N + 1)\\) to value one right while the stock still trades cum-rights.`,
             howItConnects:
-              'By no-arbitrage parity, the value of one right \\(R\\) must equal the exact drop in the stock price on the ex-rights date (\\(M - P_{\\text{ex}} = R\\)).',
+              'Notice the two denominators: use \\(N\\) to convert rights into new shares, and use \\((N + 1)\\) to compute \\(R\\) and \\(P_{\\text{ex}}\\) from the cum-rights price \\(M\\).',
           },
           ar: {
             intuition:
-              'الحق الواحد هو تذكرة تمنحك جزءاً من الخصم المتاح لشراء السهم الجديد. وبما أن السهم لا يزال يتداول شاملاً للحق (Cum-Rights)، فإن السعر \\(M\\) يحتوي في داخله على قيمة هذا الحق.',
+              `كل سهم قديم يمنح صاحبه حقاً واحداً، ويحتاج المستثمر إلى \\(N\\) حقوق لشراء سهم جديد واحد. لذلك فإن المستثمر الذي يمتلك ${ownershipPct}% من الشركة يحصل تلقائياً على حقوق تكفي لشراء ${ownershipPct}% من الأسهم الجديدة.`,
             whyFormula:
-              'عندما نبدأ بسعر السوق الشامل للحق \\(M\\) نقسم الخصم \\((M - S)\\) على \\((N + 1)\\) لأن السهم المشتَرى يحمل حقاً إضافياً، أما لو أُعطي السعر بدون حق \\(P_{\\text{ex}}\\) فنقسم على \\(N\\) فقط.',
+              'لحساب عدد الأسهم الجديدة للمستثمر نقسم عدد حقوقه على \\(N\\) (وليس \\(N + 1\\))، بينما لحساب قيمة الحق الواحد \\(R\\) من سعر السوق الشامل للحق \\(M\\) نقسم الفارق \\((M - S)\\) على \\((N + 1)\\).',
             howItConnects:
-              'قيمة الحق \\(R\\) تساوي دائماً مقدار الهبوط المتوقع في سعر السهم عند انفصال الحق (\\(M - P_{\\text{ex}} = R\\))، مما يمنع أي فرص أرباح عديمة المخاطر.',
+              'انتبه للفرق الحاسم بين المقامين: نستخدم \\(N\\) لتحويل الحقوق إلى أسهم جديدة، ونستخدم \\((N + 1)\\) لتسعير الحق \\(R\\) والسعر بدون حق \\(P_{\\text{ex}}\\).',
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Apply Cum-Rights Valuation Formula',
-            explanation:
-              'Because the stock is trading rights-on at \\(M\\), divide \\((M - S)\\) by \\((N + 1)\\).',
-            formulaLatex: `R = \\frac{M - S}{N + 1} = \\frac{${fmtMoneyLatex(M, 2)} - ${fmtMoneyLatex(S, 2)}}{${N} + 1} = \\frac{${fmtMoneyLatex(spread, 2)}}{${N + 1}} = ${fmtMoneyLatex(R, 2)}`,
+            title: 'Find Rights Required per New Share (N)',
+            explanation: 'Divide old shares by new shares issued.',
+            formulaLatex: `N = \\frac{${fmtInt(nOld)}}{${fmtInt(nNew)}} = ${N}\\text{ rights per new share}`,
           },
           {
-            title: 'Cross-Check Using Ex-Rights Formula',
-            explanation: `Ex-rights price is \\(P_{\\text{ex}}\\) = ${fmtMoney(M, 2)} - ${fmtMoney(R, 2)} = ${fmtMoney(pEx, 2)}.`,
-            formulaLatex: `R = \\frac{P_{\\text{ex}} - S}{N} = \\frac{${fmtMoneyLatex(pEx, 2)} - ${fmtMoneyLatex(S, 2)}}{${N}} = ${fmtMoneyLatex(R, 2)} \\quad \\checkmark`,
+            title: `Compute ${investor}’s New Share Entitlement`,
+            explanation: `Divide ${investor}’s ${fmtInt(investorShares)} rights by \\(N = ${N}\\) (matches ${ownershipPct}% × ${fmtInt(nNew)}).`,
+            formulaLatex: `\\text{New Shares} = \\frac{${fmtInt(investorShares)}}{${N}} = ${fmtInt(investorNewShares)}\\text{ shares} \\quad (\\text{Cash needed} = ${fmtMoneyLatex(investorNewShares * S, 0)})`,
+          },
+          {
+            title: 'Compute Value of One Right (R) & Ex-Rights Price (P_ex)',
+            explanation: 'Divide \\((M - S)\\) by \\((N + 1)\\) since shares trade rights-on at \\(M\\).',
+            formulaLatex: `R = \\frac{${fmtMoneyLatex(M, 2)} - ${fmtMoneyLatex(S, 2)}}{${N} + 1} = ${fmtMoneyLatex(R, 2)}, \\qquad P_{\\text{ex}} = ${fmtMoneyLatex(M, 2)} - ${fmtMoneyLatex(R, 2)} = ${fmtMoneyLatex(pEx, 2)}`,
           },
         ],
         keyTakeaway:
-          'Use denominator \\((N + 1)\\) with cum-rights price \\(M\\), and denominator \\(N\\) with ex-rights price \\(P_{\\text{ex}}\\).',
+          'Divide investor rights by \\(N\\) for new shares purchased, and divide \\((M - S)\\) by \\((N + 1)\\) for the value of one right \\(R\\).',
       };
     },
   },
 
-  // 2A: IPO Underpricing — Total Direct & Indirect Cost %
+  // ============================================================================
+  // PATTERN 2 — IPO UNDERPRICING (Mirrors Horizon Robotics & BlueWave Analytics)
+  // Given: Shares Offered, Offer Price (P_0), First-Day Closing Price (P_1)
+  // Ask: First-Day Return (%) and/or Money Left on the Table ($)
+  // ============================================================================
   {
-    id: 'q-ipo-totalcost',
+    id: 'q-ipo-return',
     topicId: 'ipo_underpricing',
-    title: 'Total Direct & Indirect IPO Issuance Cost',
+    corePattern: 2,
+    patternLabel: 'Pattern 2 · IPO Underpricing',
+    title: 'IPO Underpricing — First-Day Return (%)',
     difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
       const rng = createRng(seed * 157 + 31);
-      const sharesM = pick(rng, [4, 5, 6, 8, 10]);
-      const p0 = pick(rng, [18, 20, 22, 25, 28, 30]);
-      const popPct = pick(rng, [15, 20, 25, 30, 35]);
-      const p1 = Number((p0 * (1 + popPct / 100)).toFixed(2));
-      const spreadPct = pick(rng, [6, 6.5, 7, 7.5]);
-      const adminM = pick(rng, [0.8, 1.0, 1.2, 1.5, 1.8]);
+      const company = pick(rng, [
+        'Horizon Robotics',
+        'BlueWave Analytics',
+        'Quantum Cloud Corp.',
+        'Stratos BioTech',
+        'Cinder Systems',
+      ]);
+      const sharesM = pick(rng, [4.5, 6, 6.5, 8, 10, 12, 15]);
+      const shares = Math.round(sharesM * 1_000_000);
+      const p0 = pick(rng, [12, 14, 16, 18, 20, 22, 25]);
+      const irPct = pick(rng, [15, 20, 25, 30, 35, 40]);
+      const p1 = Number((p0 * (1 + irPct / 100)).toFixed(2));
+      const pop = p1 - p0;
+      const mlot = pop * shares;
+      const gross = p0 * shares;
 
-      const grossProceeds = sharesM * p0;
-      const spreadCost = grossProceeds * (spreadPct / 100);
-      const mlot = sharesM * (p1 - p0);
-      const totalCost = spreadCost + adminM + mlot;
-      const totalCostPct = (totalCost / grossProceeds) * 100;
-
-      const d1 = ((spreadCost + adminM) / grossProceeds) * 100;
-      const d2 = ((spreadCost + mlot) / grossProceeds) * 100;
-      const d3 = (totalCost / (sharesM * p1)) * 100;
-      const d4 = popPct + spreadPct - 1.5;
+      const d1 = ((p1 - p0) / p1) * 100;
+      const d2 = ((p1 - p0) / ((p1 + p0) / 2)) * 100;
+      const d3 = (p1 / p0) * 100;
+      const d4 = irPct + 5;
 
       const { options, correctLabel } = buildOptions(
-        totalCostPct,
+        irPct,
         [
-          { value: d2, note: 'Omitted fixed administrative and legal fees' },
-          { value: d3, note: 'Divided total cost by Day-1 closing value instead of gross proceeds \\(P_0 \\times N_{\\text{shares}}\\)' },
-          { value: d1, note: 'Omitted Money Left on the Table (\\(\\text{MLOT}\\))' },
-          { value: d4, note: 'Incorrect percentage aggregation' },
+          { value: d1, note: 'Divided \\((P_1 - P_0)\\) by closing price \\(P_1\\) instead of offer price \\(P_0\\)' },
+          { value: d2, note: 'Divided by the midpoint of \\(P_0\\) and \\(P_1\\) instead of \\(P_0\\)' },
+          { value: d3, note: 'Computed \\(P_1 / P_0\\) without subtracting 1' },
+          { value: d4, note: 'Misstated initial percentage return' },
         ],
         (v) => fmtPct(v, 2),
         rng,
-        1.4
+        3.5
       );
 
       return {
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `A fintech firm issues ${sharesM} million shares in its IPO at an offer price of \\(P_0\\) = ${fmtMoney(p0, 2)} with a ${spreadPct}% gross underwriting spread and $${adminM.toFixed(1)} million in direct legal and filing costs. The stock closes its first trading day at \\(P_1\\) = ${fmtMoney(p1, 2)}. What is the total direct and indirect cost of the IPO as a percentage of gross proceeds?`,
+        prompt: `${company} offers ${fmtInt(shares)} shares in its IPO at an offer price of \\(P_0\\) = ${fmtMoney(p0, 2)} per share. At the end of its first day of trading, the stock closes at \\(P_1\\) = ${fmtMoney(p1, 2)} per share. What is the IPO’s first-day return (percentage underpricing \\(\\text{IR}\\))?`,
         instructorExample: {
-          title: 'Revision Reference — Total Cost of Going Public',
+          title: 'Midterm 2 Deck Reference — Horizon Robotics & BlueWave Analytics',
           summary:
-            'In Problem 2A (8,000,000 shares at $24.00 closing at $31.20 with 7% spread and $1.4M admin), direct costs ($14.84M) plus \\(\\text{MLOT}\\) ($57.60M) equal $72.44M, or 37.73% of the $192M gross proceeds.',
+            'In Horizon Robotics (12,000,000 shares, \\(P_0\\) = $18.00, \\(P_1\\) = $24.30), \\(\\text{IR} = (\\$24.30 - \\$18.00) / \\$18.00 = 35.00\\%\\) and \\(\\text{MLOT} = \\$6.30 \\times 12{,}000{,}000 = \\$75{,}600{,}000\\).',
           formulaAnchorLatex:
-            '\\text{Total Cost \\%} = \\frac{\\text{Spread} + \\text{Admin} + \\text{MLOT}}{P_0 \\times N_{\\text{shares}}}',
+            '\\text{IR} = \\frac{P_1 - P_0}{P_0} \\times 100\\%, \\qquad \\text{MLOT} = (P_1 - P_0) \\times N_{\\text{shares}}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'The true cost of going public combines out-of-pocket cash fees (underwriting spread plus legal/filing expenses) with the hidden indirect cost of selling shares below their Day-1 market value ("Money Left on the Table").',
+              'IPO underpricing measures the percentage windfall earned by initial IPO buyers on Day 1 relative to the price they actually paid (\\(P_0\\)).',
             whyFormula:
-              'We sum all three dollar costs (\\(\\text{Spread} + \\text{Admin} + \\text{MLOT}\\)) and express them as a percentage of gross proceeds raised at the offer price \\(P_0 \\times N_{\\text{shares}}\\), not Day-1 closing value.',
+              'Always put the offer price \\(P_0\\) in the denominator because \\(P_0\\) is the investor’s initial cost basis—dividing by the closing price \\(P_1\\) is the most common exam mistake.',
             howItConnects:
-              'Notice that the first-day underpricing percentage (\\(\\text{IR}\\)) stacks directly on top of the underwriting spread and fixed-fee ratio, often making underpricing the largest cost of an IPO.',
+              `That same percentage connects directly to Money Left on the Table: Gross Proceeds (${fmtMoney(gross, 0)}) × ${irPct.toFixed(2)}% = ${fmtMoney(mlot, 0)}.`,
           },
           ar: {
             intuition:
-              'تكلفة الطرح الأولي الحقيقية تضم شقين: مصاريف مباشرة تُدفع نقداً (عمولة البنك والمحامين)، وتكلفة غير مباشرة هي "المال المتروك على الطاولة" لأن السوق قيّم السهم أعلى من سعر الطرح فور بدء التداول.',
+              'يقيس التسعير المنخفض (IPO Underpricing) نسبة المكسب الفوري الذي حققه مشترو الطرح في اليوم الأول مقارنة بسعر الطرح \\(P_0\\) الذي دفعوه فعلياً.',
             whyFormula:
-              'نقسم مجموع التكاليف الثلاثة (\\(\\text{Spread} + \\text{Admin} + \\text{MLOT}\\)) على إجمالي حصيلة الطرح المحسوبة بسعر الطرح \\(P_0 \\times N_{\\text{shares}}\\) وليس بسعر الإغلاق \\(P_1\\).',
+              'نضع سعر الطرح \\(P_0\\) دائماً في المقام لأنه يمثل تكلفة الشراء الأصلية للمستثمر؛ أما القسمة على سعر الإغلاق \\(P_1\\) فهي أشهر خطأ في الامتحان.',
             howItConnects:
-              'لاحظ كيف أن نسبة القفزة في اليوم الأول (\\(\\text{IR}\\)) تُضاف مباشرة فوق نسبة العمولة المباشرة ونسبة المصاريف الثابتة لتكشف التكلفة الكلية الحقيقية على الملاك القدامى.',
+              `ترتبط هذه النسبة مباشرة بالمال المتروك على الطاولة: إجمالي حصيلة الطرح (${fmtMoney(gross, 0)}) × ${irPct.toFixed(2)}% = ${fmtMoney(mlot, 0)}.`,
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Compute Gross Proceeds & Direct Issuance Costs',
-            explanation: 'Gross proceeds equal shares issued multiplied by offer price \\(P_0\\).',
-            formulaLatex: `\\text{Gross Proceeds} = ${sharesM}\\text{M} \\times ${fmtMoneyLatex(p0, 2)} = \\$${grossProceeds.toFixed(2)}\\text{M}, \\quad \\text{Direct} = ${spreadPct}\\%(\\$${grossProceeds.toFixed(2)}\\text{M}) + \\$${adminM.toFixed(1)}\\text{M} = \\$${(spreadCost + adminM).toFixed(2)}\\text{M}`,
+            title: 'Compute Per-Share First-Day Price Jump',
+            explanation: 'Subtract offer price \\(P_0\\) from first-day closing price \\(P_1\\).',
+            formulaLatex: `P_1 - P_0 = ${fmtMoneyLatex(p1, 2)} - ${fmtMoneyLatex(p0, 2)} = ${fmtMoneyLatex(pop, 2)}/\\text{share}`,
           },
           {
-            title: 'Compute Money Left on the Table (Indirect Cost)',
-            explanation: 'Multiply the first-day price jump \\((P_1 - P_0)\\) by total shares sold.',
-            formulaLatex: `\\text{MLOT} = (${fmtMoneyLatex(p1, 2)} - ${fmtMoneyLatex(p0, 2)}) \\times ${sharesM}\\text{M} = \\$${mlot.toFixed(2)}\\text{M}`,
+            title: 'Calculate First-Day Return (Underpricing %)',
+            explanation: 'Divide the dollar gain by the offer price \\(P_0\\).',
+            formulaLatex: `\\text{IR} = \\frac{${fmtMoneyLatex(p1, 2)} - ${fmtMoneyLatex(p0, 2)}}{${fmtMoneyLatex(p0, 2)}} = \\frac{${fmtMoneyLatex(pop, 2)}}{${fmtMoneyLatex(p0, 2)}} = ${irPct.toFixed(2)}\\%`,
           },
           {
-            title: 'Total Cost as % of Gross Proceeds',
-            explanation: 'Sum direct costs and \\(\\text{MLOT}\\), then divide by gross proceeds.',
-            formulaLatex: `\\text{Total Cost \\%} = \\frac{\\$${(spreadCost + adminM).toFixed(2)}\\text{M} + \\$${mlot.toFixed(2)}\\text{M}}{\\$${grossProceeds.toFixed(2)}\\text{M}} = ${totalCostPct.toFixed(2)}\\%`,
+            title: 'Cross-Check Money Left on the Table (MLOT)',
+            explanation: 'Multiply per-share underpricing by total shares offered.',
+            formulaLatex: `\\text{MLOT} = ${fmtMoneyLatex(pop, 2)} \\times ${fmtInt(shares)} = ${fmtMoneyLatex(mlot, 0)}`,
           },
         ],
         keyTakeaway:
-          'Total IPO cost includes gross spread + direct administrative fees + Money Left on the Table, expressed over gross proceeds.',
+          'First-day IPO return always divides \\((P_1 - P_0)\\) by the offer price \\(P_0\\)—never by the closing price \\(P_1\\).',
       };
     },
   },
 
-  // 2B: IPO Underpricing — Winner's Curse Expected Profit
   {
-    id: 'q-ipo-winnerscurse',
+    id: 'q-ipo-mlot',
     topicId: 'ipo_underpricing',
-    title: 'Rock’s Winner’s Curse Expected Profit',
-    difficulty: 'Exam Challenge',
+    corePattern: 2,
+    patternLabel: 'Pattern 2 · IPO Underpricing',
+    title: 'IPO Underpricing — Money Left on the Table (MLOT)',
+    difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
       const rng = createRng(seed * 179 + 41);
-      const qReq = pick(rng, [500, 1000, 1500, 2000]);
-      const pHot = pick(rng, [0.4, 0.5, 0.6]);
-      const pCold = Number((1 - pHot).toFixed(2));
-      const gainHot = pick(rng, [4, 5, 6, 8]);
-      const lossCold = pick(rng, [2, 3, 4, 5]);
-      const fillRatio = pick(rng, [0.2, 0.25, 0.3, 0.4]);
+      const company = pick(rng, [
+        'BlueWave Analytics',
+        'Horizon Robotics',
+        'NovaGrid Energy',
+        'PulsePay Fintech',
+        'AeroLogic Labs',
+      ]);
+      const sharesM = pick(rng, [5, 6.5, 8, 9.5, 11, 12, 14]);
+      const shares = Math.round(sharesM * 1_000_000);
+      const p0 = pick(rng, [12, 14, 16, 18, 20, 24]);
+      const pop = pick(rng, [2.5, 3.0, 3.5, 4.2, 5.0, 6.3]);
+      const p1 = Number((p0 + pop).toFixed(2));
 
-      const qAlloc = qReq * fillRatio;
-      const expectedProfit = pHot * qAlloc * gainHot - pCold * qReq * lossCold;
+      const mlot = pop * shares;
+      const gross = p0 * shares;
+      const day1Val = p1 * shares;
+      const irPct = (pop / p0) * 100;
 
-      const d1 = pHot * qReq * gainHot - pCold * qReq * lossCold;
-      const d2 = pHot * qAlloc * gainHot - pCold * qAlloc * lossCold;
-      const d3 = qAlloc * gainHot - qReq * lossCold;
-      const d4 = expectedProfit + pCold * qReq * (lossCold * 0.5);
+      const d1 = gross;
+      const d2 = day1Val;
+      const d3 = ((p1 - p0) / p1) * gross;
+      const d4 = mlot * 1.25;
 
       const { options, correctLabel } = buildOptions(
-        expectedProfit,
+        mlot,
         [
-          { value: d1, note: 'Ignored share rationing in hot IPOs' },
-          { value: d2, note: 'Applied rationing to cold IPOs as well' },
-          { value: d3, note: 'Omitted probability weights \\(p_{\\text{hot}}\\) and \\(p_{\\text{cold}}\\)' },
-          { value: d4, note: 'Misweighted cold IPO downside' },
+          { value: d3, note: 'Applied \\((P_1 - P_0)/P_1\\) to gross proceeds instead of \\((P_1 - P_0) \\times N_{\\text{shares}}\\)' },
+          { value: d1, note: 'Reported Gross Proceeds (\\(P_0 \\times N_{\\text{shares}}\\)) instead of MLOT' },
+          { value: d2, note: 'Reported Day-1 Market Value (\\(P_1 \\times N_{\\text{shares}}\\)) instead of MLOT' },
+          { value: d4, note: 'Miscalculated share count or per-share price jump' },
         ],
         (v) => fmtMoney(v, 0),
         rng,
-        250
+        2_500_000
       );
 
       return {
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `An uninformed investor orders ${qReq.toLocaleString('en-US')} shares of every IPO. With probability ${(pHot * 100).toFixed(0)}%, an IPO is underpriced by ${fmtMoney(gainHot, 2)}/share, but oversubscription rations the investor to ${(fillRatio * 100).toFixed(0)}% of her order. With probability ${(pCold * 100).toFixed(0)}%, an IPO is overpriced by ${fmtMoney(lossCold, 2)}/share and she receives 100% of her order. What is her expected dollar profit \\(E[\\Pi]\\) per IPO?`,
+        prompt: `${company} issues ${fmtInt(shares)} shares in its IPO at an offer price of \\(P_0\\) = ${fmtMoney(p0, 2)} per share. On its first trading day, the stock closes at \\(P_1\\) = ${fmtMoney(p1, 2)} per share. How much Money Left on the Table (\\(\\text{MLOT}\\)) did the firm incur?`,
         instructorExample: {
-          title: 'Revision Reference — Asymmetric Rationing (Problem 2B)',
+          title: 'Midterm 2 Deck Reference — BlueWave Analytics & Horizon Robotics',
           summary:
-            'In Problem 2B (1,000 shares ordered, 25% fill on +$6.00 hot IPOs, 100% fill on -$3.00 cold IPOs, 50/50 odds), hot profit is +$1,500 and cold loss is -$3,000, yielding \\(E[\\Pi]\\) = -$750.',
+            'In BlueWave Analytics (6,500,000 shares, \\(P_0\\) = $14.00, \\(P_1\\) = $17.50), the $3.50 jump yields \\(\\text{IR} = 25.00\\%\\) and \\(\\text{MLOT} = \\$3.50 \\times 6{,}500{,}000 = \\$22{,}750{,}000\\).',
           formulaAnchorLatex:
-            'E[\\Pi] = p_{\\text{hot}} \\cdot Q_{\\text{alloc}}(\\Delta P_{\\text{hot}}) + p_{\\text{cold}} \\cdot Q_{\\text{req}}(\\Delta P_{\\text{cold}})',
+            '\\text{MLOT} = (P_1 - P_0) \\times N_{\\text{shares}}, \\qquad \\text{IR} = \\frac{P_1 - P_0}{P_0}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'Uninformed investors suffer asymmetric rationing: when an IPO is a winner, informed buyers flood the order book so the uninformed investor gets a small fraction, but when an IPO is a loser, informed buyers stay away and she gets 100% of her order.',
+              'Money Left on the Table is the extra equity cash the company could have raised if the shares had been priced at their Day-1 market closing value \\(P_1\\) instead of the lower offer price \\(P_0\\).',
             whyFormula:
-              'Expected dollar profit multiplies the hot-deal probability by the rationed share gain (\\(Q_{\\text{alloc}} \\cdot \\Delta P_{\\text{hot}}\\)) and adds the cold-deal probability times the full-order loss (\\(Q_{\\text{req}} \\cdot \\Delta P_{\\text{cold}}\\)).',
+              'Multiply the per-share underpricing gap \\((P_1 - P_0)\\) by total shares offered \\(N_{\\text{shares}}\\)—equivalently, subtract Gross Proceeds from Day-1 Closing Market Value.',
             howItConnects:
-              'Because losing allocations are much larger than winning allocations, \\(E[\\Pi]\\) can be negative even when the per-share gain on hot deals exceeds the per-share loss on cold deals.',
+              `Cross-check with the initial return: Gross Proceeds (${fmtMoney(gross, 0)}) × \\(\\text{IR}\\) (${irPct.toFixed(2)}%) reproduces ${fmtMoney(mlot, 0)} exactly.`,
           },
           ar: {
             intuition:
-              'المستثمر غير المطلع يعاني من "تخصيص غير متماثل": في الصفقات الرابحة يتقاسم الأسهم مع المحترفين فيحصل على نسبة ضئيلة من طلبه، أما في الصفقات الخاسرة فيُمنح كامل الكمية التي طلبها!',
+              'المال المتروك على الطاولة (\\(\\text{MLOT}\\)) هو المبلغ الإضافي الذي كان بإمكان الشركة جمعه لو طُرحت الأسهم بسعر إغلاق اليوم الأول \\(P_1\\) بدلاً من سعر الطرح المنخفض \\(P_0\\).',
             whyFormula:
-              'نحسب الربح المتوقع بضرب احتمال الطرح الساخن في (الكمية المخفضة × الربح للسهم)، ثم نجمع معه احتمال الطرح البارد في (كامل الكمية المطلوبة × الخسارة للسهم).',
+              'نضرب فارق السعر للسهم الواحد \\((P_1 - P_0)\\) في إجمالي عدد الأسهم المطروحة \\(N_{\\text{shares}}\\) — وهو يساوي تماماً (القيمة السوقية في اليوم الأول − حصيلة الطرح الإجمالية).',
             howItConnects:
-              'بسبب هذا الاختلال في الكميات المخصصة، قد تكون النتيجة النهائية \\(E[\\Pi]\\) سالبة رغم أن الربح للسهم الواحد في الطرح الساخن أكبر من الخسارة للسهم الواحد في الطرح البارد.',
+              `للتحقق السريع: اضرب حصيلة الطرح (${fmtMoney(gross, 0)}) في نسبة العائد الأولي (${irPct.toFixed(2)}%) لتصل إلى نفس الرقم ${fmtMoney(mlot, 0)}.`,
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Compute Profit in Hot (Rationed) IPOs',
-            explanation: `Allocation is ${(fillRatio * 100).toFixed(0)}% × ${qReq.toLocaleString('en-US')} = ${qAlloc.toLocaleString('en-US')} shares.`,
-            formulaLatex: `\\Pi_{\\text{hot}} = ${qAlloc.toLocaleString('en-US')} \\times (+${fmtMoneyLatex(gainHot, 2)}) = +${fmtMoneyLatex(qAlloc * gainHot, 0)}`,
+            title: 'Compute Per-Share Underpricing & First-Day Return',
+            explanation: 'Find the dollar gap \\((P_1 - P_0)\\) and verify the initial return percentage.',
+            formulaLatex: `P_1 - P_0 = ${fmtMoneyLatex(p1, 2)} - ${fmtMoneyLatex(p0, 2)} = ${fmtMoneyLatex(pop, 2)}/\\text{sh}, \\qquad \\text{IR} = \\frac{${fmtMoneyLatex(pop, 2)}}{${fmtMoneyLatex(p0, 2)}} = ${irPct.toFixed(2)}\\%`,
           },
           {
-            title: 'Compute Loss in Cold (Unrationed) IPOs',
-            explanation: `Investor receives all ${qReq.toLocaleString('en-US')} shares in overpriced issues.`,
-            formulaLatex: `\\Pi_{\\text{cold}} = ${qReq.toLocaleString('en-US')} \\times (-${fmtMoneyLatex(lossCold, 2)}) = -${fmtMoneyLatex(qReq * lossCold, 0)}`,
+            title: 'Calculate Money Left on the Table (MLOT)',
+            explanation: 'Multiply the per-share gap by total shares offered.',
+            formulaLatex: `\\text{MLOT} = (${fmtMoneyLatex(p1, 2)} - ${fmtMoneyLatex(p0, 2)}) \\times ${fmtInt(shares)} = ${fmtMoneyLatex(mlot, 0)}`,
           },
           {
-            title: 'Calculate Probability-Weighted Expected Profit',
-            explanation: 'Combine hot and cold outcomes using their respective probabilities.',
-            formulaLatex: `E[\\Pi] = ${pHot.toFixed(2)}(${fmtMoneyLatex(qAlloc * gainHot, 0)}) + ${pCold.toFixed(2)}(-${fmtMoneyLatex(qReq * lossCold, 0)}) = ${fmtMoneyLatex(expectedProfit, 0)}`,
+            title: 'Verify via Day-1 Market Value Minus Gross Proceeds',
+            explanation: 'Confirm \\(\\text{Day-1 Value} - \\text{Gross Proceeds} = \\text{MLOT}\\).',
+            formulaLatex: `${fmtMoneyLatex(day1Val, 0)} - ${fmtMoneyLatex(gross, 0)} = ${fmtMoneyLatex(mlot, 0)} \\quad \\checkmark`,
           },
         ],
         keyTakeaway:
-          'Under the Winner’s Curse, uninformed investors get full allocations in losing deals and rationed allocations in winning deals.',
+          '\\(\\text{MLOT} = (P_1 - P_0) \\times N_{\\text{shares}}\\) represents the indirect wealth transfer from pre-IPO owners to initial IPO investors.',
       };
     },
   },
 
-  // 3A: Bond Valuation — Semi-Annual Corporate Bond Price
+  // ============================================================================
+  // PATTERN 3 — BOND VALUATION (Mirrors Coastal Rail, Metro Water, Summit Power)
+  // Given: Face Value ($1,000), Maturity (years), Coupon Rate (annual or semi-annual),
+  //        Market YTM
+  // Ask: Bond Price (P) and Premium vs. Discount classification
+  // ============================================================================
   {
     id: 'q-bond-semiannual',
     topicId: 'bond_valuation',
-    title: 'Semi-Annual Corporate Bond Pricing',
+    corePattern: 3,
+    patternLabel: 'Pattern 3 · Bond Valuation',
+    title: 'Semi-Annual Bond Valuation & Premium/Discount Decision',
     difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
       const rng = createRng(seed * 193 + 53);
+      const company = pick(rng, [
+        'Coastal Rail',
+        'Metro Water',
+        'Pacific Utilities',
+        'Harbor Transit',
+        'Granite Grid Corp.',
+      ]);
       const face = 1000;
       const couponRate = pick(rng, [5, 6, 7, 8, 9, 10]);
-      const delta = pick(rng, [-2, -1.5, 1.5, 2, 2.5]);
+      const delta = pick(rng, [-2, -1, 1, 2]);
       const ytm = Math.max(3, couponRate + delta);
       const years = pick(rng, [6, 8, 10, 12, 15]);
 
@@ -490,6 +657,9 @@ export const EXAM_QUESTION_TEMPLATES: ExamQuestionTemplate[] = [
       const pvFace = face / Math.pow(1 + rSemi, nSemi);
       const price = pvCoup + pvFace;
 
+      const bondType = couponRate > ytm ? 'Premium' : 'Discount';
+      const wrongType = bondType === 'Premium' ? 'Discount' : 'Premium';
+
       const rAnn = ytm / 100;
       const priceAnnual =
         face * (couponRate / 100) * ((1 - Math.pow(1 + rAnn, -years)) / rAnn) +
@@ -500,475 +670,262 @@ export const EXAM_QUESTION_TEMPLATES: ExamQuestionTemplate[] = [
         face / Math.pow(1 + couponRate / 200, nSemi);
       const wrongN =
         cSemi * ((1 - Math.pow(1 + rSemi, -years)) / rSemi) + face / Math.pow(1 + rSemi, years);
-      const wrongC =
-        face * (couponRate / 100) * ((1 - Math.pow(1 + rSemi, -nSemi)) / rSemi) + pvFace;
 
-      const { options, correctLabel } = buildOptions(
-        price,
+      const { options, correctLabel } = buildTextOptions(
+        `${fmtMoney(price, 2)} (${bondType})`,
         [
-          { value: priceAnnual, note: 'Used annual compounding instead of semi-annual' },
-          { value: swappedPrice, note: 'Swapped coupon rate and \\(\\text{YTM}\\)' },
-          { value: wrongN, note: 'Halved \\(\\text{YTM}\\) but forgot to double periods (\\(N = n\\) instead of \\(2n\\))' },
-          { value: wrongC > 1800 ? price + 28.4 : wrongC, note: 'Used full annual coupon per semi-annual period' },
+          {
+            text: `${fmtMoney(priceAnnual, 2)} (${bondType})`,
+            note: 'Used annual compounding instead of semi-annual (forgot to halve \\(C\\) & \\(r\\) and double \\(n\\))',
+          },
+          {
+            text: `${fmtMoney(price, 2)} (${wrongType})`,
+            note: `Reversed Premium/Discount rule: Coupon (${couponRate}%) ${couponRate > ytm ? '>' : '<'} YTM (${ytm}%) means ${bondType}`,
+          },
+          {
+            text: `${fmtMoney(swappedPrice, 2)} (${wrongType})`,
+            note: 'Swapped Coupon Rate and Market \\(\\text{YTM}\\) in the valuation formula',
+          },
+          {
+            text: `${fmtMoney(wrongN, 2)} (${wrongN >= 1000 ? 'Premium' : 'Discount'})`,
+            note: 'Halved \\(\\text{YTM}\\) and coupon but forgot to double maturity periods (\\(2n\\))',
+          },
         ],
-        (v) => fmtMoney(v, 2),
-        rng,
-        14.5
+        [
+          `${fmtMoney(price + 18.5, 2)} (${bondType})`,
+          `${fmtMoney(price - 18.5, 2)} (${bondType})`,
+        ],
+        rng
       );
-
-      const bondType = couponRate > ytm ? 'Premium' : 'Discount';
 
       return {
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `A ${years}-year corporate bond with a $1,000 par value pays a ${couponRate.toFixed(1)}% annual coupon semi-annually. If the market yield to maturity is ${ytm.toFixed(1)}% APR (compounded semi-annually), what is the bond’s current market price \\(P_B\\)?`,
+        prompt: `${company} has ${years}-year corporate bonds with a $1,000 face value and a ${couponRate.toFixed(1)}% annual coupon rate paid semi-annually. If the bond’s annual market yield to maturity (\\(\\text{YTM}\\)) is ${ytm.toFixed(1)}%, what is the bond’s current price (\\(P_B\\)) and classification?`,
         instructorExample: {
-          title: 'Revision Reference — Semi-Annual Adjustment (Problem 3A)',
+          title: 'Midterm 2 Deck Reference — Coastal Rail & Metro Water',
           summary:
-            'In Problem 3A (10-year, 8% semi-annual bond yielding 10%), convert to $40.00 coupons, 5.0% periodic rate, and 20 periods to obtain \\(P_B\\) = $875.38 (Discount Bond).',
+            'In Coastal Rail (12-yr, 8% semi-annual, 10% YTM), use $40 coupons, 5% rate, and 24 periods → $862.01 (Discount). In Metro Water (6-yr, 5% semi-annual, 4% YTM), use $25, 2%, 12 periods → $1,052.88 (Premium).',
           formulaAnchorLatex:
             'P_B = \\frac{C}{2}\\left[\\frac{1 - (1 + r/2)^{-2n}}{r/2}\\right] + \\frac{F}{(1 + r/2)^{2n}}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'Bond prices move inversely to market yields: if a bond pays a higher coupon than the market \\(\\text{YTM}\\), investors pay a premium above $1,000; if its coupon is lower, it trades at a discount below $1,000.',
+              'Bond prices move opposite to market yields: if the bond pays a higher coupon than the market \\(\\text{YTM}\\), buyers bid it up to a Premium above $1,000; if its coupon is lower, it must sell at a Discount below $1,000.',
             whyFormula:
-              'Because coupons arrive twice per year, every input must match the 6-month clock: halve the annual coupon (\\(C/2\\)), halve the APR yield (\\(r/2\\)), and double the number of years (\\(2n\\)).',
+              'Because coupons are paid semi-annually, convert every input to a 6-month clock: halve the annual coupon (\\(C/2\\)), halve the annual \\(\\text{YTM}\\) (\\(r/2\\)), and double the years (\\(2n\\)).',
             howItConnects:
-              'Before calculating, compare Coupon Rate vs. \\(\\text{YTM}\\) to immediately predict whether your answer must sit above or below $1,000—an instant sanity check against sign or swap errors.',
+              `Check Coupon (${couponRate.toFixed(1)}%) vs. YTM (${ytm.toFixed(1)}%) before computing to lock in the ${bondType} classification and immediately catch any swapped-rate errors.`,
           },
           ar: {
             intuition:
-              'سعر السند يتحرك دائماً بعكس سعر الفائدة في السوق: إذا كان كوبون السند أعلى من عائد السوق \\(\\text{YTM}\\) يُباع بعلاوة فوق $1,000، وإذا كان أقل يُباع بخصم تحت $1,000.',
+              'سعر السند يتحرك دائماً بعكس عائد السوق \\(\\text{YTM}\\): إذا كان معدل الكوبون أعلى من عائد السوق يُباع السند بعلاوة (Premium) فوق $1,000، وإذا كان أقل يُباع بخصم (Discount) تحت $1,000.',
             whyFormula:
-              'لأن الكوبون يُدفع مرتين سنوياً، نعامل كل "نصف سنة" كفترة مستقلة: نقسم الكوبون السنوي والـ \\(\\text{YTM}\\) على 2، ونضرب عدد السنوات في 2 قبل حساب القيمة الحالية.',
+              'لأن الكوبون يُدفع نصف سنوياً، نضبط المدخلات الثلاثة على أساس 6 أشهر: نقسم الكوبون السنوي على 2، ونقسم الـ \\(\\text{YTM}\\) على 2، ونضرب عدد السنوات في 2.',
             howItConnects:
-              'قبل أن تبدأ بالحساب، قارن سريعاً بين معدل الكوبون ومعدل السوق \\(\\text{YTM}\\) لتعرف فوراً هل إجابتك الصحيحة يجب أن تكون أكبر من $1,000 أم أصغر منه.',
+              `قارن معدل الكوبون (${couponRate.toFixed(1)}%) بعائد السوق (${ytm.toFixed(1)}%) قبل البدء لتتأكد فوراً أن السند ${bondType} وأن السعر يجب أن يكون ${bondType === 'Premium' ? 'أعلى' : 'أقل'} من $1,000.`,
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Convert Coupon, Yield, and Maturity to Semi-Annual Terms',
+            title: 'Adjust Coupon, YTM & Maturity for Semi-Annual Payments',
             explanation: 'Divide annual coupon and \\(\\text{YTM}\\) by 2, and multiply years by 2.',
-            formulaLatex: `C/2 = ${fmtMoneyLatex(cSemi, 2)}, \\qquad r/2 = ${(rSemi * 100).toFixed(2)}\\%, \\qquad N = ${years} \\times 2 = ${nSemi}`,
+            formulaLatex: `C/2 = ${fmtMoneyLatex(cSemi, 2)}, \\qquad r/2 = ${(rSemi * 100).toFixed(2)}\\%, \\qquad 2n = ${years} \\times 2 = ${nSemi}`,
           },
           {
-            title: 'Discount Coupon Annuity & Par Value',
-            explanation:
-              'Sum the present value of all semi-annual coupons and par value at maturity.',
+            title: 'Discount Semi-Annual Coupons & $1,000 Face Value',
+            explanation: 'Sum the present value of the coupon annuity and the par repayment at maturity.',
             formulaLatex: `P_B = ${fmtMoneyLatex(cSemi, 2)}\\left[\\frac{1 - (1 + ${rSemi.toFixed(4)})^{-${nSemi}}}{${rSemi.toFixed(4)}}\\right] + \\frac{\\$1{,}000}{(1 + ${rSemi.toFixed(4)})^{${nSemi}}} = ${fmtMoneyLatex(pvCoup, 2)} + ${fmtMoneyLatex(pvFace, 2)} = ${fmtMoneyLatex(price, 2)}`,
           },
+          {
+            title: 'Classify Premium vs. Discount',
+            explanation: `Compare Coupon Rate (${couponRate.toFixed(1)}%) to Market YTM (${ytm.toFixed(1)}%).`,
+            formulaLatex: `\\text{Coupon } (${couponRate.toFixed(1)}\\%) ${couponRate > ytm ? '>' : '<'} \\text{YTM } (${ytm.toFixed(1)}\\%) \\implies \\text{${bondType} Bond } (P_B ${couponRate > ytm ? '>' : '<'} \\$1{,}000)`,
+          },
         ],
-        keyTakeaway: `Because Coupon Rate (${couponRate.toFixed(1)}%) ${couponRate > ytm ? '>' : '<'} YTM (${ytm.toFixed(1)}%), the bond trades as a ${bondType} bond.`,
+        keyTakeaway: `Coupon (${couponRate.toFixed(1)}%) ${couponRate > ytm ? '>' : '<'} YTM (${ytm.toFixed(1)}%) → ${bondType} Bond; always halve \\(C\\) & \\(r\\) and double \\(n\\) for semi-annual bonds.`,
       };
     },
   },
 
-  // 3B: Bond Valuation — Current Yield & Capital Gains Yield
   {
-    id: 'q-bond-yieldsplit',
+    id: 'q-bond-annual',
     topicId: 'bond_valuation',
-    title: 'Bond Capital Gains Yield Decomposition',
-    difficulty: 'Intermediate',
-    generate(seed: number): GeneratedQuestionInstance {
-      const rng = createRng(seed * 211 + 67);
-      const couponRate = pick(rng, [5, 6, 7, 8, 9, 10]);
-      const ytm = pick(
-        rng,
-        [4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5].filter((y) => Math.abs(y - couponRate) >= 1)
-      );
-      const years = pick(rng, [5, 7, 8, 10, 12]);
-      const c = 1000 * (couponRate / 100);
-      const r = ytm / 100;
-      const price = c * ((1 - Math.pow(1 + r, -years)) / r) + 1000 / Math.pow(1 + r, years);
-
-      const cy = (c / price) * 100;
-      const cgy = ytm - cy;
-
-      const d1 = cy;
-      const d2 = -cgy;
-      const d3 = ytm - couponRate;
-      const d4 = (c / 1000) * 100 - ytm;
-
-      const { options, correctLabel } = buildOptions(
-        cgy,
-        [
-          { value: d2, note: 'Reversed sign (confused \\(\\text{CY} - \\text{YTM}\\) with \\(\\text{YTM} - \\text{CY}\\))' },
-          { value: d3, note: 'Subtracted Coupon Rate instead of Current Yield from \\(\\text{YTM}\\)' },
-          { value: d1, note: 'Reported Current Yield (\\(\\text{CY}\\)) instead of Capital Gains Yield' },
-          { value: d4, note: 'Divided coupon by par value instead of market price \\(P_B\\)' },
-        ],
-        (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`,
-        rng,
-        0.45
-      );
-
-      return {
-        templateId: this.id,
-        variantSeed: seed,
-        topicId: this.topicId,
-        title: this.title,
-        difficulty: this.difficulty,
-        prompt: `An annual-pay corporate bond with ${years} years to maturity, $1,000 par value, and a ${couponRate.toFixed(1)}% coupon rate currently trades at ${fmtMoney(price, 2)} to yield ${ytm.toFixed(2)}%. Assuming \\(\\text{YTM}\\) stays constant, what is the bond’s expected capital gains yield (\\(\\text{CGY}\\)) over the coming year?`,
-        instructorExample: {
-          title: 'Revision Reference — Yield Decomposition (Problem 3B)',
-          summary:
-            'In Problem 3B (9% coupon trading at $1,143.23 to yield 6.08%), \\(\\text{CY} = \\$90 / \\$1{,}143.23 = 7.87\\%\\), so \\(\\text{CGY} = 6.08\\% - 7.87\\% = -1.79\\%\\) (negative pull-to-par).',
-          formulaAnchorLatex:
-            '\\text{YTM} = \\text{CY} + \\text{CGY} \\implies \\text{CGY} = \\text{YTM} - \\frac{C}{P_B}',
-        },
-        logicalExplanation: {
-          en: {
-            intuition:
-              'A bond’s total annual return (\\(\\text{YTM}\\)) splits into two parts: cash income paid as coupons (\\(\\text{CY}\\)) and the annual price drift toward $1,000 maturity value (\\(\\text{CGY}\\)).',
-            whyFormula:
-              'Because \\(\\text{YTM} = \\text{CY} + \\text{CGY}\\) holds whenever yields remain constant, simply compute \\(\\text{CY} = C / P_B\\) and subtract it from \\(\\text{YTM}\\).',
-            howItConnects:
-              'Check the sign intuitively: premium bonds must drift down toward $1,000 (negative \\(\\text{CGY}\\)), whereas discount bonds must rise toward $1,000 (positive \\(\\text{CGY}\\)).',
-          },
-          ar: {
-            intuition:
-              'العائد الإجمالي للسند (\\(\\text{YTM}\\)) يأتي من مصدرين: الكوبون النقدي الذي تقبضه سنوياً (\\(\\text{CY}\\))، وتغيّر سعر السند وهو يقترب من $1,000 كل سنة (\\(\\text{CGY}\\)).',
-            whyFormula:
-              'لأن \\(\\text{YTM} = \\text{CY} + \\text{CGY}\\) دائماً عند ثبات سعر الفائدة، يكفي أن تحسب العائد الجاري بقسمة الكوبون السنوي على السعر السوقي الحالي ثم تطرحه من \\(\\text{YTM}\\).',
-            howItConnects:
-              'تأكد من الإشارة منطقياً: إذا كان السند يُباع بعلاوة فوق $1,000 فسعره سيهبط نحو القيمة الاسمية (\\(\\text{CGY}\\) سالب)، وإذا كان يُباع بخصم تحت $1,000 فسعره سيرتفع (\\(\\text{CGY}\\) موجب).',
-          },
-        },
-        options,
-        correctLabel,
-        steps: [
-          {
-            title: 'Compute Current Yield (CY)',
-            explanation: 'Divide annual dollar coupon by current market price \\(P_B\\).',
-            formulaLatex: `\\text{CY} = \\frac{C}{P_B} = \\frac{${fmtMoneyLatex(c, 2)}}{${fmtMoneyLatex(price, 2)}} = ${cy.toFixed(2)}\\%`,
-          },
-          {
-            title: 'Solve for Capital Gains Yield (CGY)',
-            explanation:
-              'Since \\(\\text{YTM} = \\text{CY} + \\text{CGY}\\), subtract Current Yield from \\(\\text{YTM}\\).',
-            formulaLatex: `\\text{CGY} = \\text{YTM} - \\text{CY} = ${ytm.toFixed(2)}\\% - ${cy.toFixed(2)}\\% = ${cgy >= 0 ? '+' : ''}${cgy.toFixed(2)}\\%`,
-          },
-        ],
-        keyTakeaway:
-          'Premium bonds always have negative capital gains yield (pull-to-par downward); discount bonds have positive capital gains yield.',
-      };
-    },
-  },
-
-  // 4A: Flotation Costs — Target-Weighted Adjusted NPV
-  {
-    id: 'q-flotation-npv',
-    topicId: 'flotation_costs',
-    title: 'Flotation-Adjusted Project NPV',
+    corePattern: 3,
+    patternLabel: 'Pattern 3 · Bond Valuation',
+    title: 'Annual Bond Valuation & Premium/Discount Classification',
     difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
-      const rng = createRng(seed * 229 + 79);
-      const i0M = pick(rng, [8, 10, 12, 15, 20]);
-      const pvInflowsM = Number((i0M * pick(rng, [1.06, 1.08, 1.1, 1.12])).toFixed(2));
-      const deRatio = pick(rng, [0.25, 0.5, 0.6, 0.75, 1.0]);
-      const fE = pick(rng, [7, 8, 9, 10]);
-      const fD = pick(rng, [2, 3, 4]);
+      const rng = createRng(seed * 211 + 67);
+      const company = pick(rng, [
+        'Summit Power',
+        'Cascade Energy',
+        'Sierra Telecom',
+        'Highland Logistics',
+        'Keystone Gas',
+      ]);
+      const face = 1000;
+      const couponRate = pick(rng, [5, 6, 7, 8, 9, 10]);
+      const delta = pick(rng, [-2, -1.5, 1.5, 2]);
+      const ytm = Math.max(3, couponRate + delta);
+      const years = pick(rng, [5, 6, 8, 10, 12]);
 
-      const wD = deRatio / (1 + deRatio);
-      const wE = 1 - wD;
-      const fA = wE * (fE / 100) + wD * (fD / 100);
-      const trueCost = (i0M * 1_000_000) / (1 - fA);
-      const adjNpv = pvInflowsM * 1_000_000 - trueCost;
+      const c = face * (couponRate / 100);
+      const r = ytm / 100;
+      const pvCoup = c * ((1 - Math.pow(1 + r, -years)) / r);
+      const pvFace = face / Math.pow(1 + r, years);
+      const price = pvCoup + pvFace;
 
-      const d1 = pvInflowsM * 1_000_000 - i0M * 1_000_000 * (1 + fA);
-      const d2 = pvInflowsM * 1_000_000 - i0M * 1_000_000;
-      const d3 = pvInflowsM * 1_000_000 - (i0M * 1_000_000) / (1 - (fE + fD) / 200);
-      const d4 = pvInflowsM * 1_000_000 - (i0M * 1_000_000) / (1 - wD * (fD / 100));
+      const bondType = couponRate > ytm ? 'Premium' : 'Discount';
+      const wrongType = bondType === 'Premium' ? 'Discount' : 'Premium';
 
-      const { options, correctLabel } = buildOptions(
-        adjNpv,
+      // Classic Summit Power trap: dividing by 2 on an annual bond
+      const rSemi = r / 2;
+      const nSemi = years * 2;
+      const priceSemiWrong =
+        (c / 2) * ((1 - Math.pow(1 + rSemi, -nSemi)) / rSemi) + face / Math.pow(1 + rSemi, nSemi);
+      const swappedPrice =
+        face * (ytm / 100) * ((1 - Math.pow(1 + couponRate / 100, -years)) / (couponRate / 100)) +
+        face / Math.pow(1 + couponRate / 100, years);
+      const wrongFaceDisc = pvCoup + face / Math.pow(1 + r, years - 1);
+
+      const { options, correctLabel } = buildTextOptions(
+        `${fmtMoney(price, 2)} (${bondType})`,
         [
-          { value: d1, note: 'Used \\(I_0 \\times (1 + f_A)\\) instead of \\(I_0 / (1 - f_A)\\)' },
-          { value: d2, note: 'Omitted flotation costs completely' },
-          { value: d3, note: 'Used equal 50/50 weights instead of target \\(D/E\\) weights' },
-          { value: d4, note: 'Ignored external equity flotation cost \\(f_E\\)' },
+          {
+            text: `${fmtMoney(priceSemiWrong, 2)} (${bondType})`,
+            note: 'Applied semi-annual compounding to an annual-pay bond (do NOT divide by 2 when coupons are annual)',
+          },
+          {
+            text: `${fmtMoney(price, 2)} (${wrongType})`,
+            note: `Reversed Premium/Discount rule: Coupon (${couponRate}%) ${couponRate > ytm ? '>' : '<'} YTM (${ytm}%) means ${bondType}`,
+          },
+          {
+            text: `${fmtMoney(swappedPrice, 2)} (${wrongType})`,
+            note: 'Swapped Coupon Rate and Market \\(\\text{YTM}\\)',
+          },
+          {
+            text: `${fmtMoney(wrongFaceDisc, 2)} (${wrongFaceDisc >= 1000 ? 'Premium' : 'Discount'})`,
+            note: 'Miscounted discount periods on the $1,000 face value',
+          },
         ],
-        (v) => fmtMoney(v, 0),
-        rng,
-        85000
+        [
+          `${fmtMoney(price + 14.25, 2)} (${bondType})`,
+          `${fmtMoney(price - 14.25, 2)} (${bondType})`,
+        ],
+        rng
       );
 
       return {
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `A project requires an initial net outlay of \\(I_0\\) = $${i0M.toFixed(0)} million and generates future cash inflows with a present value of $${pvInflowsM.toFixed(2)} million (discounted at WACC). The firm’s target debt-to-equity ratio is \\(D/E = ${deRatio.toFixed(2)}\\). External equity flotation costs are \\(f_E\\) = ${fE}% and debt flotation costs are \\(f_D\\) = ${fD}%. What is the flotation-adjusted \\(\\text{NPV}_{\\text{adj}}\\)?`,
+        prompt: `${company} has ${years}-year corporate bonds with a $1,000 face value paying a ${couponRate.toFixed(1)}% annual coupon (paid once per year). Comparable bonds currently yield ${ytm.toFixed(1)}% annual \\(\\text{YTM}\\). What is the bond’s current market price (\\(P_B\\)) and classification?`,
         instructorExample: {
-          title: 'Revision Reference — Target Weights & Gross-Up (Problem 4A)',
+          title: 'Midterm 2 Deck Reference — Summit Power (Annual Compounding)',
           summary:
-            'In Problem 4A ($12M cost, $13.1M PV inflows, \\(D/E = 0.60\\), \\(f_E = 8\\%\\), \\(f_D = 3\\%\\)), \\(f_A = 6.125\\%\\) scales initial cost to $12,782,956, yielding \\(\\text{NPV}_{\\text{adj}}\\) = +$317,044.',
+            'In Summit Power (8-yr, $1,000 face, 9% annual coupon, 7% YTM), do NOT halve coupon or YTM: $90 coupons for 8 periods at 7% give \\(P_B\\) = $1,119.43 (Premium Bond because 9% > 7%).',
           formulaAnchorLatex:
-            '\\frac{D}{V} = \\frac{D/E}{1 + D/E}, \\qquad \\text{NPV}_{\\text{adj}} = \\text{PV}(\\text{Inflows}) - \\frac{I_0}{1 - f_A}',
+            'P_B = C\\left[\\frac{1 - (1 + r)^{-n}}{r}\\right] + \\frac{F}{(1 + r)^n}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'Flotation fees are a one-time upfront issuance cost, not a recurring annual return—so you keep WACC unchanged and scale up the Year-0 outlay to find the gross capital you must raise.',
+              'Read the payment frequency carefully: when a bond pays an ANNUAL coupon once per year, use the annual coupon \\(C\\), annual \\(\\text{YTM}\\) \\(r\\), and exact years \\(n\\) with zero division by 2.',
             whyFormula:
-              'First convert \\(D/E\\) into total-value weights (\\(D/V\\) and \\(E/V\\)) to compute weighted flotation \\(f_A\\), then divide \\(I_0\\) by \\((1 - f_A)\\) because underwriters skim their fee off the gross amount raised.',
+              'Sum the present value of \\(n\\) annual coupons discounted at \\(r\\) plus the present value of the $1,000 par repayment in Year \\(n\\).',
             howItConnects:
-              'Once you find the true gross financing outlay \\(I_0 / (1 - f_A)\\), subtract it from the present value of inflows; accept the project only if \\(\\text{NPV}_{\\text{adj}} > 0\\).',
+              `Because Coupon Rate (${couponRate.toFixed(1)}%) ${couponRate > ytm ? '>' : '<'} Market YTM (${ytm.toFixed(1)}%), the bond must trade at a ${bondType} (${couponRate > ytm ? 'above' : 'below'} $1,000).`,
           },
           ar: {
             intuition:
-              'عمولة الإصدار ليست عائداً سنوياً يُضاف إلى WACC، بل هي خصم يُقتطع مرة واحدة عند جمع رأس المال في البداية. لذلك نرفع تكلفة الاستثمار الأولي فقط لنعرف كم نحتاج أن نجمع إجمالاً.',
+              'اقرأ دورية الدفع بدقة: عندما يدفع السند كوبوناً سنوياً (مرة واحدة في السنة)، لا نقسم على 2 إطلاقاً، بل نستخدم الكوبون السنوي \\(C\\) والعائد السنوي \\(r\\) وعدد السنوات \\(n\\) كما هي.',
             whyFormula:
-              'نحوّل أولاً \\(D/E\\) إلى أوزان من إجمالي قيمة الشركة (\\(D/V\\) و \\(E/V\\)) لحساب المتوسط \\(f_A\\)، ثم نقسم \\(I_0\\) على \\((1 - f_A)\\) لأن البنك يخصم العمولة من المبلغ الكلي المجموع.',
+              'نجمع القيمة الحالية لدفعات الكوبون السنوية مخصومة بمعدل \\(r\\) مع القيمة الحالية للقيمة الاسمية $1,000 في السنة \\(n\\).',
             howItConnects:
-              'بمجرد الحصول على التكلفة الإجمالية الحقيقية للتمويل \\(I_0 / (1 - f_A)\\)، نطرحها من القيمة الحالية للتدفقات الداخلة؛ فإذا ظل الناتج موجباً نقبل المشروع.',
+              `بما أن معدل الكوبون (${couponRate.toFixed(1)}%) ${couponRate > ytm ? 'أكبر من' : 'أصغر من'} عائد السوق (${ytm.toFixed(1)}%)، فالسند يُصنّف ${bondType} ويكون سعره ${bondType === 'Premium' ? 'أعلى' : 'أقل'} من $1,000.`,
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Convert Target D/E Ratio into Capital Weights',
-            explanation: 'Use \\(D/V = (D/E)/(1 + D/E)\\) and \\(E/V = 1 - D/V\\).',
-            formulaLatex: `\\frac{D}{V} = \\frac{${deRatio.toFixed(2)}}{${(1 + deRatio).toFixed(2)}} = ${(wD * 100).toFixed(2)}\\%, \\qquad \\frac{E}{V} = ${(wE * 100).toFixed(2)}\\%`,
+            title: 'Confirm Annual Frequency (m = 1) & Classification',
+            explanation: `Annual coupon is \\(C\\) = ${fmtMoney(c, 2)}, \\(r\\) = ${ytm.toFixed(1)}%, \\(n\\) = ${years}. Since ${couponRate.toFixed(1)}% ${couponRate > ytm ? '>' : '<'} ${ytm.toFixed(1)}%, this is a ${bondType} bond.`,
+            formulaLatex: `\\text{Coupon } (${couponRate.toFixed(1)}\\%) ${couponRate > ytm ? '>' : '<'} \\text{YTM } (${ytm.toFixed(1)}\\%) \\implies \\text{${bondType} Bond}`,
           },
           {
-            title: 'Calculate Weighted Average Flotation Cost',
-            explanation: 'Weight \\(f_E\\) and \\(f_D\\) by target market-value capital structure.',
-            formulaLatex: `f_A = ${wE.toFixed(4)}(${fE}\\%) + ${wD.toFixed(4)}(${fD}\\%) = ${(fA * 100).toFixed(3)}\\%`,
-          },
-          {
-            title: 'Compute True Initial Cost & Adjusted NPV',
-            explanation: 'Divide \\(I_0\\) by \\((1 - f_A)\\) and subtract from PV of inflows.',
-            formulaLatex: `\\text{True Cost} = \\frac{${fmtMoneyLatex(i0M * 1_000_000, 0)}}{1 - ${fA.toFixed(5)}} = ${fmtMoneyLatex(trueCost, 0)} \\implies \\text{NPV}_{\\text{adj}} = ${fmtMoneyLatex(adjNpv, 0)}`,
+            title: 'Discount Annual Coupons & $1,000 Par Value',
+            explanation: 'Compute PV of the annual coupon annuity and PV of face value.',
+            formulaLatex: `P_B = ${fmtMoneyLatex(c, 2)}\\left[\\frac{1 - (1 + ${r.toFixed(4)})^{-${years}}}{${r.toFixed(4)}}\\right] + \\frac{\\$1{,}000}{(1 + ${r.toFixed(4)})^{${years}}} = ${fmtMoneyLatex(pvCoup, 2)} + ${fmtMoneyLatex(pvFace, 2)} = ${fmtMoneyLatex(price, 2)}`,
           },
         ],
         keyTakeaway:
-          'Always scale the Year-0 investment by dividing by \\((1 - f_A)\\) using target capital weights—never add \\(f_A\\) to WACC.',
+          'Always verify annual vs. semi-annual payment frequency first—habitually halving an annual-pay bond causes a classic pricing error.',
       };
     },
   },
 
-  // 4B: Flotation Costs — Internal Equity Rule
+  // ============================================================================
+  // PATTERN 4 — FLOTATION COSTS (Mirrors Crestline Mining & Redwood Solar)
+  // Given: Net Proceeds Needed, Direct Expenses ($), Underwriting Spread (f %),
+  //        Offer Price
+  // Ask: Target Amount, Gross Proceeds (X), and/or Number of Shares to Issue
+  // ============================================================================
   {
     id: 'q-flotation-gross',
     topicId: 'flotation_costs',
-    title: 'Dollar Flotation Cost with Retained Earnings',
-    difficulty: 'Intermediate',
-    generate(seed: number): GeneratedQuestionInstance {
-      const rng = createRng(seed * 251 + 83);
-      const i0 = pick(rng, [4, 6, 8, 10, 14]) * 1_000_000;
-      const wD = pick(rng, [0.3, 0.35, 0.4, 0.45, 0.5]);
-      const wE = Number((1 - wD).toFixed(2));
-      const fD = pick(rng, [3, 4, 5]);
-      const fE = pick(rng, [8, 9, 10, 11]);
-
-      const fA = wD * (fD / 100);
-      const grossRaised = i0 / (1 - fA);
-      const dollarFlotation = grossRaised - i0;
-
-      const d1 = i0 / (1 - (wE * (fE / 100) + wD * (fD / 100))) - i0;
-      const d2 = i0 * fA;
-      const d3 = i0 / (1 - fD / 100) - i0;
-      const d4 = dollarFlotation * 1.35;
-
-      const { options, correctLabel } = buildOptions(
-        dollarFlotation,
-        [
-          { value: d1, note: 'Included external equity flotation \\(f_E\\) despite ample retained earnings' },
-          { value: d2, note: 'Computed \\(I_0 \\times f_A\\) instead of \\(I_0 / (1 - f_A) - I_0\\)' },
-          { value: d3, note: 'Applied debt flotation rate \\(f_D\\) to 100% of project cost' },
-          { value: d4, note: 'Overstated financing fee' },
-        ],
-        (v) => fmtMoney(v, 0),
-        rng,
-        24000
-      );
-
-      return {
-        templateId: this.id,
-        variantSeed: seed,
-        topicId: this.topicId,
-        title: this.title,
-        difficulty: this.difficulty,
-        prompt: `A firm with target weights of ${(wD * 100).toFixed(0)}% debt and ${(wE * 100).toFixed(0)}% equity plans a $${(i0 / 1_000_000).toFixed(0)} million capital project. New debt carries a flotation cost of \\(f_D\\) = ${fD}% and new external equity costs \\(f_E\\) = ${fE}%. If the firm has ample retained earnings to fund the entire equity portion internally, what is the total dollar flotation cost incurred?`,
-        instructorExample: {
-          title: 'Revision Reference — Internal Equity Exemption (Problem 4B)',
-          summary:
-            'In Problem 4B ($5M project, 40% debt at 4% flotation, 60% internal equity), setting \\(f_E = 0\\%\\) yields \\(f_A = 1.60\\%\\), gross cost $5,081,301, and dollar flotation cost $81,301.',
-          formulaAnchorLatex:
-            'f_A = \\left(\\frac{D}{V}\\right)f_D, \\qquad \\text{Flotation Cost} = \\frac{I_0}{1 - f_A} - I_0',
-        },
-        logicalExplanation: {
-          en: {
-            intuition:
-              'When the equity slice comes from internal retained earnings, no new stock is sold to the public—so equity flotation cost drops to \\(f_E = 0\\%\\) and issuance fees apply only to the debt weight.',
-            whyFormula:
-              'Compute \\(f_A = (D/V)f_D\\), gross up the net project outlay via \\(I_0 / (1 - f_A)\\), and subtract \\(I_0\\) to isolate the exact dollar fee paid to underwriters.',
-            howItConnects:
-              'Watch for this classic exam distractor: the problem deliberately gives you \\(f_E\\) as a decoy, but the phrase "ample retained earnings" tells you to override \\(f_E\\) with 0%.',
-          },
-          ar: {
-            intuition:
-              'عندما تموّل الشركة حصة حقوق الملكية من أرباحها المحتجزة (Retained Earnings)، لا توجد أي عمولات طرح لأسهم جديدة، لذلك تصبح \\(f_E = 0\\%\\) ويبقى العبء محصوراً في حصة الديون فقط.',
-            whyFormula:
-              'نحسب \\(f_A\\) بضرب وزن الدين في نسبة إصدار الدين فقط، ثم نحسب إجمالي المبلغ اللازم جمعه \\(I_0 / (1 - f_A)\\) ونطرح منه \\(I_0\\) لإيجاد قيمة العمولة بالدولار.',
-            howItConnects:
-              'هذه النقطة من أشهر فخاخ الامتحان: السؤال يعطيك رقم \\(f_E\\) للتمويه، لكن جملة "ample retained earnings" تعني أنك تتجاهل \\(f_E\\) وتضعه بصفر.',
-          },
-        },
-        options,
-        correctLabel,
-        steps: [
-          {
-            title: 'Set Internal Equity Flotation Cost to 0%',
-            explanation: 'Retained earnings require no security issuance, so \\(f_E = 0\\%\\).',
-            formulaLatex: `f_A = ${wE.toFixed(2)}(0\\%) + ${wD.toFixed(2)}(${fD}\\%) = ${(fA * 100).toFixed(2)}\\%`,
-          },
-          {
-            title: 'Compute Gross Financing & Dollar Flotation Cost',
-            explanation: 'Subtract net project cost \\(I_0\\) from gross capital required.',
-            formulaLatex: `\\text{Gross Capital} = \\frac{${fmtMoneyLatex(i0, 0)}}{1 - ${fA.toFixed(4)}} = ${fmtMoneyLatex(grossRaised, 0)} \\implies \\text{Flotation Cost} = ${fmtMoneyLatex(dollarFlotation, 0)}`,
-          },
-        ],
-        keyTakeaway:
-          'When internal retained earnings cover the equity weight, \\(f_E = 0\\%\\), dramatically lowering total issuance costs.',
-      };
-    },
-  },
-
-  // 5A: Underwriting & Syndicate — Firm Commitment Net Proceeds
-  {
-    id: 'q-uw-proceeds',
-    topicId: 'underwriting_syndicate',
-    title: 'Firm Commitment Issuer Net Proceeds',
+    corePattern: 4,
+    patternLabel: 'Pattern 4 · Flotation Costs',
+    title: 'Flotation Costs — Target Amount & Gross Proceeds (X)',
     difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
-      const rng = createRng(seed * 271 + 97);
-      const sharesM = pick(rng, [3, 4, 5, 6, 8]);
-      const offerPrice = pick(rng, [18, 22, 25, 30, 35]);
-      const spreadPct = pick(rng, [5.5, 6, 6.5, 7, 7.5]);
-      const fixedAdmin = pick(rng, [400_000, 500_000, 650_000, 800_000, 950_000]);
+      const rng = createRng(seed * 229 + 79);
+      const company = pick(rng, [
+        'Crestline Mining',
+        'Redwood Solar',
+        'IronRidge Resources',
+        'Solstice Energy',
+        'Granite Industrial',
+      ]);
+      const netM = pick(rng, [30, 40, 45, 50, 60, 72, 85]);
+      const net = netM * 1_000_000;
+      const directK = pick(rng, [600, 800, 1000, 1200, 1500]);
+      const direct = directK * 1_000;
+      const fPct = pick(rng, [5, 6, 7, 8]);
+      const f = fPct / 100;
+      const offerPrice = pick(rng, [20, 25, 30, 40, 50]);
 
-      const gross = sharesM * 1_000_000 * offerPrice;
-      const spreadDollars = gross * (spreadPct / 100);
-      const netProceeds = gross - spreadDollars - fixedAdmin;
+      const target = net + direct;
+      const gross = target / (1 - f);
+      const shares = Math.ceil(gross / offerPrice);
 
-      const d1 = gross - spreadDollars;
-      const d2 = gross - fixedAdmin;
-      const d3 = gross - spreadDollars - fixedAdmin * 2;
-      const d4 = gross / (1 + spreadPct / 100) - fixedAdmin;
-
-      const { options, correctLabel } = buildOptions(
-        netProceeds,
-        [
-          { value: d1, note: 'Omitted fixed legal and SEC registration expenses' },
-          { value: d4, note: 'Divided by \\((1 + s)\\) instead of multiplying by \\((1 - s)\\)' },
-          { value: d2, note: 'Omitted underwriter gross spread' },
-          { value: d3, note: 'Double-counted fixed fees' },
-        ],
-        (v) => fmtMoney(v, 0),
-        rng,
-        450_000
-      );
-
-      return {
-        templateId: this.id,
-        variantSeed: seed,
-        topicId: this.topicId,
-        title: this.title,
-        difficulty: this.difficulty,
-        prompt: `A company issues ${sharesM} million shares in a firm-commitment offering at \\(P_{\\text{offer}}\\) = ${fmtMoney(offerPrice, 2)} per share. The syndicate charges a ${spreadPct.toFixed(1)}% gross spread, and the issuer pays ${fmtMoney(fixedAdmin, 0)} in direct legal and SEC filing fees. What are the issuer’s guaranteed net proceeds?`,
-        instructorExample: {
-          title: 'Revision Reference — Firm Commitment Proceeds (Problem 5A)',
-          summary:
-            'In Problem 5A (4,000,000 shares at $25.00, 7% spread giving \\(P_{\\text{net}}\\) = $23.25, and $600,000 fixed fees), issuer net proceeds equal $93,000,000 - $600,000 = $92,400,000.',
-          formulaAnchorLatex:
-            '\\text{Net Proceeds} = N \\cdot P_{\\text{offer}}(1 - s) - \\text{Fixed Admin}',
-        },
-        logicalExplanation: {
-          en: {
-            intuition:
-              'Issuer net proceeds represent the exact cash landing in the firm’s bank account after the investment bank takes its percentage spread and the firm pays fixed legal, audit, and SEC filing bills.',
-            whyFormula:
-              'Multiplying \\(P_{\\text{offer}}\\) by \\((1 - s)\\) gives the net price per share \\(P_{\\text{net}}\\) paid by the syndicate; multiplying by \\(N\\) and deducting fixed admin fees yields total net proceeds.',
-            howItConnects:
-              'Under a firm-commitment contract, the issuer’s net proceeds are locked in upfront—even if public demand drops later, the underwriter bears the resale risk.',
-          },
-          ar: {
-            intuition:
-              'صافي المتحصلات للشركة (Net Proceeds) هو المبلغ الحقيقي الذي يدخل حسابها البنكي بعد أن يأخذ بنك الاستثمار عمولته النسبية (Spread) وبعد سداد فواتير المحامين والتدقيق الثابتة.',
-            whyFormula:
-              'نخصم نسبة العمولة مباشرة بضرب سعر الطرح في \\((1 - s)\\) للحصول على \\(P_{\\text{net}}\\)، ثم نضربه في عدد الأسهم ونطرح المصاريف الإدارية الثابتة.',
-            howItConnects:
-              'في نظام التعهد الثابت (Firm Commitment)، هذا المبلغ مضمون للشركة بالكامل حتى لو واجه البنك صعوبة لاحقاً في بيع الأسهم للجمهور.',
-          },
-        },
-        options,
-        correctLabel,
-        steps: [
-          {
-            title: 'Compute Net Price & Proceeds After Gross Spread',
-            explanation: `Issuer receives \\(P_{\\text{net}}\\) = ${fmtMoney(offerPrice, 2)} × (1 - ${(spreadPct / 100).toFixed(3)}) = ${fmtMoney(offerPrice * (1 - spreadPct / 100), 4)} per share.`,
-            formulaLatex: `\\text{Proceeds After Spread} = ${sharesM}\\text{M} \\times ${fmtMoneyLatex(offerPrice, 2)}(1 - ${(spreadPct / 100).toFixed(3)}) = ${fmtMoneyLatex(gross - spreadDollars, 0)}`,
-          },
-          {
-            title: 'Deduct Fixed Administrative Expenses',
-            explanation: 'Subtract issuer-borne legal and accounting costs.',
-            formulaLatex: `\\text{Net Proceeds} = ${fmtMoneyLatex(gross - spreadDollars, 0)} - ${fmtMoneyLatex(fixedAdmin, 0)} = ${fmtMoneyLatex(netProceeds, 0)}`,
-          },
-        ],
-        keyTakeaway:
-          'In a firm-commitment deal, the issuer’s net proceeds are contractually guaranteed regardless of aftermarket price moves.',
-      };
-    },
-  },
-
-  // 5B: Underwriting & Syndicate — Cold Issue Syndicate Profit/Loss
-  {
-    id: 'q-uw-greenshoe',
-    topicId: 'underwriting_syndicate',
-    title: 'Firm Commitment Underwriter Profit Under Weak Demand',
-    difficulty: 'Exam Challenge',
-    generate(seed: number): GeneratedQuestionInstance {
-      const rng = createRng(seed * 293 + 109);
-      const baseSharesM = pick(rng, [4, 5, 6, 8]);
-      const pOffer = pick(rng, [24, 28, 30, 35, 40]);
-      const spreadPct = pick(rng, [6, 7, 7.5, 8]);
-      const pNet = pOffer * (1 - spreadPct / 100);
-      const soldRatio = pick(rng, [0.75, 0.8, 0.85]);
-      const soldShares = baseSharesM * 1_000_000 * soldRatio;
-      const unsoldShares = baseSharesM * 1_000_000 - soldShares;
-      const markdown = pick(rng, [4, 5, 6, 7]);
-      const pMarket = pOffer - markdown;
-
-      const rev = soldShares * pOffer + unsoldShares * pMarket;
-      const cost = baseSharesM * 1_000_000 * pNet;
-      const profit = rev - cost;
-
-      const baseSpreadTotal = baseSharesM * 1_000_000 * (pOffer - pNet);
-      const d1 = baseSpreadTotal;
-      const d2 = soldShares * (pOffer - pNet);
-      const d3 = baseSpreadTotal - unsoldShares * (pOffer - pMarket) * 0.5;
-      const d4 = -unsoldShares * (pNet - pMarket);
+      const d1 = net / (1 - f) + direct;
+      const d2 = target * (1 + f);
+      const d3 = net / (1 - f);
+      const d4 = target;
 
       const { options, correctLabel } = buildOptions(
-        profit,
+        gross,
         [
-          { value: d1, note: 'Ignored markdown loss on unsold shares' },
-          { value: d2, note: 'Counted spread on sold shares but omitted loss on unsold inventory' },
-          { value: d4, note: 'Only computed loss on unsold shares' },
-          { value: d3, note: 'Miscalculated inventory liquidation loss' },
+          { value: d1, note: 'Added direct expenses AFTER dividing by \\((1 - f)\\) instead of inside Target Amount' },
+          { value: d2, note: 'Multiplied Target Amount by \\((1 + f)\\) instead of dividing by \\((1 - f)\\)' },
+          { value: d3, note: 'Omitted direct fixed expenses from the Target Amount numerator' },
+          { value: d4, note: 'Reported Target Amount without grossing up for the underwriting spread \\(f\\)' },
         ],
-        (v) => fmtMoney(v, 0),
+        (v) => fmtMoney(v, 2),
         rng,
         650_000
       );
@@ -977,185 +934,320 @@ export const EXAM_QUESTION_TEMPLATES: ExamQuestionTemplate[] = [
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `A syndicate underwrites ${baseSharesM} million shares on a firm-commitment basis at \\(P_{\\text{offer}}\\) = ${fmtMoney(pOffer, 2)} with a ${spreadPct}% gross spread (\\(P_{\\text{net}}\\) = ${fmtMoney(pNet, 2)}). Demand weakens and only ${(soldRatio * 100).toFixed(0)}% of the shares sell at the offer price; the remaining shares must be liquidated in the open market at ${fmtMoney(pMarket, 2)}. What is the syndicate’s net profit (or loss)?`,
+        prompt: `${company} needs ${fmtMoney(net, 0)} in net equity proceeds for a capital expansion. The underwriting syndicate charges an underwriting spread of \\(f\\) = ${fPct.toFixed(1)}%, and the firm will pay ${fmtMoney(direct, 0)} in direct legal, audit, and registration expenses. If shares are offered at ${fmtMoney(offerPrice, 2)} per share, what are the gross proceeds (\\(X\\)) ${company} must raise?`,
         instructorExample: {
-          title: 'Revision Reference — Cold-Issue Inventory Risk (Problem 5B)',
+          title: 'Midterm 2 Deck Reference — Crestline Mining & Redwood Solar',
           summary:
-            'In Problem 5B (5M shares at \\(P_{\\text{offer}}\\) = $30.00, \\(P_{\\text{net}}\\) = $28.20), selling 4.2M at $30.00 and 0.8M at $24.00 yields $145.2M revenue minus $141.0M paid to the issuer = +$4.20M net profit.',
+            'In Crestline Mining ($45,000,000 net, 5% spread, $800,000 direct, $40 offer), Target Amount = $45,800,000, Gross Proceeds \\(X = \\$45{,}800{,}000 / 0.95 = \\$48{,}210{,}526.32\\), requiring 1,205,264 shares.',
           formulaAnchorLatex:
-            '\\Pi_{\\text{uw}} = (N_{\\text{sold}} \\cdot P_{\\text{offer}} + N_{\\text{unsold}} \\cdot P_{\\text{mkt}}) - (N_{\\text{total}} \\cdot P_{\\text{net}})',
+            '\\text{Target Amount} = \\text{Net Proceeds} + \\text{Direct Expenses}, \\qquad X = \\frac{\\text{Target Amount}}{1 - f}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'Picture the syndicate as a wholesale retailer that already bought 100% of the shares at \\(P_{\\text{net}}\\): shares sold at \\(P_{\\text{offer}}\\) earn the spread, while leftover shares dumped below cost eat into—or wipe out—that profit.',
+              `After the investment bank takes its ${fPct}% spread off the top of the gross offering, the firm still needs enough cash left over to pay BOTH its ${fmtMoney(net, 0)} project AND its ${fmtMoney(direct, 0)} direct legal/filing bills.`,
             whyFormula:
-              'The cleanest error-proof approach is Total Cash In minus Total Cash Out: add revenue from shares sold at \\(P_{\\text{offer}}\\) plus unsold shares liquidated at \\(P_{\\text{mkt}}\\), then subtract the full upfront purchase \\(N_{\\text{total}} \\cdot P_{\\text{net}}\\).',
+              `First add Net Proceeds + Direct Expenses to get the Target Amount (${fmtMoney(target, 0)}). Because \\((1 - f) \\times X = \\text{Target Amount}\\), divide by \\((1 - f) = ${(1 - f).toFixed(2)}\\) rather than multiplying by \\((1 + f)\\).`,
             howItConnects:
-              'In a cold issue the Green Shoe option is never exercised because \\(P_{\\text{mkt}} < P_{\\text{offer}}\\), and the spread earned on sold shares acts as a buffer against inventory markdown losses.',
+              `Verify backward: ${fmtMoney(gross, 2)} gross − ${fPct}% spread (${fmtMoney(gross * f, 2)}) − ${fmtMoney(direct, 0)} direct expenses = exactly ${fmtMoney(net, 0)} net proceeds (requiring ${fmtInt(shares)} shares at ${fmtMoney(offerPrice, 2)}).`,
           },
           ar: {
             intuition:
-              'تخيل البنك كمتجر اشترى كامل البضاعة مسبقاً بسعر الجملة \\(P_{\\text{net}}\\): الجزء الذي نجح في بيعه بسعر الطرح \\(P_{\\text{offer}}\\) يحقق له ربحاً، أما البضاعة الراكدة التي اضطر لتصفيتها بسعر أقل من تكلفتها فتلتهم جزءاً من أرباحه أو تحولها إلى خسارة.',
+              `بعد أن يقتطع بنك الاستثمار عمولته (${fPct}%) من إجمالي الطرح، يجب أن يتبقى للشركة ما يكفي لتغطية كلٍّ من صافي تمويل المشروع (${fmtMoney(net, 0)}) والمصاريف المباشرة الثابتة (${fmtMoney(direct, 0)}) معاً.`,
             whyFormula:
-              'أبسط طريقة خالية من الأخطاء هي حساب إجمالي الإيراد النقدي الفعلي الذي جمعه البنك من البيع (الأسهم المباعة بسعر الطرح + المتبقية بسعر السوق) ثم طرح التكلفة الثابتة التي دفعها للشركة \\(N \\times P_{\\text{net}}\\).',
+              `نجمع أولاً صافي التمويل + المصاريف المباشرة لنحصل على المبلغ المستهدف (Target Amount = ${fmtMoney(target, 0)}). وبما أن \\((1 - f) \\times X = \\text{Target}\\), نقسم على \\((1 - f) = ${(1 - f).toFixed(2)}\\) وليس بالضرب في \\((1 + f)\\).`,
             howItConnects:
-              'في الطرح البارد لا يُستخدم خيار الـ Green Shoe أبداً لأن سعر السوق أقل من سعر الطرح، وتتحول عمولة التعهد إلى درع يمتص جزءاً من خسارة التصفية.',
+              `تأكد بالحل العكسي: ${fmtMoney(gross, 2)} ناقص عمولة ${fPct}% (${fmtMoney(gross * f, 2)}) ناقص ${fmtMoney(direct, 0)} مصاريف مباشرة = ${fmtMoney(net, 0)} صافية بالضبط (أي ${fmtInt(shares)} سهم بسعر ${fmtMoney(offerPrice, 2)}).`,
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Compute Syndicate Sales Revenue',
-            explanation: `Sold ${(soldShares / 1_000_000).toFixed(2)}M shares at ${fmtMoney(pOffer, 2)} and ${(unsoldShares / 1_000_000).toFixed(2)}M shares at ${fmtMoney(pMarket, 2)}.`,
-            formulaLatex: `\\text{Revenue} = (${(soldShares / 1_000_000).toFixed(2)}\\text{M} \\times ${fmtMoneyLatex(pOffer, 2)}) + (${(unsoldShares / 1_000_000).toFixed(2)}\\text{M} \\times ${fmtMoneyLatex(pMarket, 2)}) = ${fmtMoneyLatex(rev, 0)}`,
+            title: 'Compute Target Amount (Net Proceeds + Direct Expenses)',
+            explanation: 'Add fixed direct expenses to net funds needed BEFORE grossing up for the spread.',
+            formulaLatex: `\\text{Target Amount} = ${fmtMoneyLatex(net, 0)} + ${fmtMoneyLatex(direct, 0)} = ${fmtMoneyLatex(target, 0)}`,
           },
           {
-            title: 'Subtract Firm-Commitment Purchase Cost Paid to Issuer',
-            explanation: `Syndicate must pay \\(P_{\\text{net}}\\) = ${fmtMoney(pNet, 2)} for all ${baseSharesM}M shares.`,
-            formulaLatex: `\\Pi_{\\text{uw}} = ${fmtMoneyLatex(rev, 0)} - (${baseSharesM}\\text{M} \\times ${fmtMoneyLatex(pNet, 2)}) = ${fmtMoneyLatex(profit, 0)}`,
+            title: 'Solve for Gross Proceeds (X)',
+            explanation: `Divide the Target Amount by \\((1 - ${f.toFixed(2)}) = ${(1 - f).toFixed(2)}\\).`,
+            formulaLatex: `X = \\frac{${fmtMoneyLatex(target, 0)}}{1 - ${f.toFixed(2)}} = \\frac{${fmtMoneyLatex(target, 0)}}{${(1 - f).toFixed(2)}} = ${fmtMoneyLatex(gross, 2)}`,
+          },
+          {
+            title: 'Cross-Check Required Shares to Issue',
+            explanation: `Divide gross proceeds by the ${fmtMoney(offerPrice, 2)} offer price and round up to whole shares.`,
+            formulaLatex: `N_{\\text{shares}} = \\frac{${fmtMoneyLatex(gross, 2)}}{${fmtMoneyLatex(offerPrice, 2)}} = ${(gross / offerPrice).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} \\approx ${fmtInt(shares)}\\text{ shares}`,
           },
         ],
         keyTakeaway:
-          'Under firm commitment, the underwriter absorbs 100% of unsold inventory markdowns while still paying \\(P_{\\text{net}}\\) for the entire issue.',
+          'Always include direct expenses inside Target Amount BEFORE dividing by \\((1 - f)\\)—never multiply by \\((1 + f)\\).',
       };
     },
   },
 
-  // 6A: Leverage — DTL & Projected %ΔEPS with Preferred Dividends
   {
-    id: 'q-lev-dtl',
-    topicId: 'leverage_dtl_dfl',
-    title: 'Degree of Total Leverage (DTL) with Preferred Stock',
+    id: 'q-flotation-shares',
+    topicId: 'flotation_costs',
+    corePattern: 4,
+    patternLabel: 'Pattern 4 · Flotation Costs',
+    title: 'Flotation Costs — Required Number of Shares to Issue',
     difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
-      const rng = createRng(seed * 313 + 127);
-      const cmK = pick(rng, [1800, 2000, 2400, 2800, 3200]);
-      const fcK = pick(rng, [800, 1000, 1100, 1200, 1400]);
-      const ebitK = cmK - fcK;
-      const intK = pick(rng, [150, 200, 250, 300]);
-      const taxPct = pick(rng, [20, 25, 30]);
-      const tax = taxPct / 100;
-      const pdK = pick(rng, [60, 75, 90, 120]);
-      const salesShock = pick(rng, [8, 10, 12, 15]);
+      const rng = createRng(seed * 251 + 83);
+      const company = pick(rng, [
+        'Redwood Solar',
+        'Crestline Mining',
+        'Helios Wind Corp.',
+        'Canyon Materials',
+        'Verdant Power',
+      ]);
+      const netM = pick(rng, [36, 45, 54, 64, 72, 80]);
+      const net = netM * 1_000_000;
+      const directK = pick(rng, [800, 1000, 1200, 1500, 1800]);
+      const direct = directK * 1_000;
+      const fPct = pick(rng, [5, 6, 7, 8]);
+      const f = fPct / 100;
+      const offerPrice = pick(rng, [20, 25, 32, 40, 50]);
 
-      const pdPreTax = pdK / (1 - tax);
-      const dol = cmK / ebitK;
-      const dfl = ebitK / (ebitK - intK - pdPreTax);
-      const dtl = dol * dfl;
-      const epsChange = dtl * salesShock;
+      const target = net + direct;
+      const gross = target / (1 - f);
+      const exactShares = gross / offerPrice;
+      const shares = Math.ceil(exactShares);
 
-      const dflNoGrossUp = ebitK / (ebitK - intK - pdK);
-      const dflNoPd = ebitK / (ebitK - intK);
-      const d1 = dol * dflNoGrossUp * salesShock;
-      const d2 = dol * dflNoPd * salesShock;
-      const d3 = (dol + dfl) * salesShock;
-      const d4 = dol * salesShock;
+      const d1 = Math.ceil((net / (1 - f) + direct) / offerPrice);
+      const d2 = Math.ceil((target * (1 + f)) / offerPrice);
+      const d3 = Math.ceil((net / (1 - f)) / offerPrice);
+      const d4 = Math.ceil(target / offerPrice);
 
       const { options, correctLabel } = buildOptions(
-        epsChange,
+        shares,
         [
-          { value: d1, note: 'Forgot to divide preferred dividends \\(PD\\) by \\((1 - T)\\)' },
-          { value: d2, note: 'Omitted preferred dividends from \\(\\text{DFL}\\) denominator' },
-          { value: d3, note: 'Added \\(\\text{DOL} + \\text{DFL}\\) instead of multiplying \\(\\text{DOL} \\times \\text{DFL}\\)' },
-          { value: d4, note: 'Applied \\(\\text{DOL}\\) instead of \\(\\text{DTL}\\) to the sales shock' },
+          { value: d1, note: 'Added direct expenses AFTER dividing by \\((1 - f)\\)' },
+          { value: d2, note: 'Multiplied Target Amount by \\((1 + f)\\) instead of dividing by \\((1 - f)\\)' },
+          { value: d3, note: 'Omitted direct fixed expenses from the offering size' },
+          { value: d4, note: 'Divided Target Amount by offer price without grossing up for the spread \\(f\\)' },
         ],
-        (v) => `+${v.toFixed(2)}%`,
+        (v) => `${fmtInt(v)} sh`,
         rng,
-        2.6
+        25_000
       );
 
       return {
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `A manufacturer reports total contribution margin of ${fmtMoney(cmK * 1000, 0)}, fixed operating costs of ${fmtMoney(fcK * 1000, 0)}, annual interest expense of ${fmtMoney(intK * 1000, 0)}, and annual preferred dividends of ${fmtMoney(pdK * 1000, 0)}. The corporate tax rate is \\(T\\) = ${taxPct}%. If unit sales rise by +${salesShock}%, what is the predicted percentage increase in \\(\\text{EPS}\\)?`,
+        prompt: `${company} needs ${fmtMoney(net, 0)} in net proceeds to fund a new facility. Underwriters charge a ${fPct.toFixed(1)}% underwriting spread (\\(f\\)), and direct filing and legal expenses total ${fmtMoney(direct, 0)}. At a public offer price of ${fmtMoney(offerPrice, 2)} per share, how many new shares must ${company} issue (rounded up to the nearest whole share)?`,
         instructorExample: {
-          title: 'Revision Reference — DTL Amplification (Problem 6A)',
+          title: 'Midterm 2 Deck Reference — Redwood Solar & Crestline Mining',
           summary:
-            'In Problem 6A (CM $2.0M, FC $1.2M, Interest $200k, PD $75k at 25% tax), \\(\\text{DOL} = 2.50\\) and \\(\\text{DFL} = 1.60\\), giving \\(\\text{DTL} = 4.00\\), so a +12% sales jump lifts EPS by +48.0%.',
+            'In Redwood Solar ($72,000,000 net, 8% spread, $1,500,000 direct, $25 offer), Target = $73,500,000, Gross \\(X = \\$73{,}500{,}000 / 0.92 = \\$79{,}891{,}304.35\\), and Shares = $79,891,304.35 / $25 = 3,195,653 shares.',
           formulaAnchorLatex:
-            '\\text{DTL} = \\text{DOL} \\times \\text{DFL} = \\frac{\\text{CM}}{\\text{EBIT} - I - \\frac{PD}{1 - T}}',
+            'X = \\frac{\\text{Net Proceeds} + \\text{Direct Expenses}}{1 - f}, \\qquad N_{\\text{shares}} = \\frac{X}{P_{\\text{offer}}}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'Total leverage \\(\\text{DTL}\\) measures how strongly a percentage change in sales gets magnified into \\(\\text{EPS}\\). Every layer of fixed costs—operating overhead, debt interest, and preferred dividends—multiplies that sensitivity.',
+              `Every gross dollar raised loses ${fPct} cents to the underwriting spread, leaving ${(100 - fPct)} cents to cover both the ${fmtMoney(net, 0)} project and ${fmtMoney(direct, 0)} direct expenses. Once you find the gross offering size \\(X\\), divide by the offer price to convert dollars into shares.`,
             whyFormula:
-              'Because preferred dividends \\(PD\\) are paid out of after-tax income whereas \\(\\text{EBIT}\\) and interest \\(I\\) are pre-tax, dividing \\(PD\\) by \\((1 - T)\\) puts every term in the denominator on an equal pre-tax footing. Then multiply \\(\\text{DOL} \\times \\text{DFL}\\).',
-            howItConnects: `Once you have \\(\\text{DTL}\\), multiply it directly by the percentage sales shock (+${salesShock}%) to forecast \\(\\%\\Delta\\text{EPS}\\).`,
+              'Compute Target Amount = Net + Direct, divide by \\((1 - f)\\) to get Gross Proceeds \\(X\\), then divide \\(X\\) by \\(P_{\\text{offer}}\\) and round up to whole shares so net proceeds are never short.',
+            howItConnects:
+              `Multiplying by \\((1 + f)\\) or omitting direct expenses under-sizes the issue and leaves the firm short of its ${fmtMoney(net, 0)} capital target.`,
           },
           ar: {
             intuition:
-              'الرافعة الكلية \\(\\text{DTL}\\) تقيس حساسية ربحية السهم لتغيّر المبيعات. كلما زادت التكاليف الثابتة (سواء تشغيلية أو فوائد أو توزيعات ممتازة)، زاد التضخيم في ربحية السهم عند ارتفاع أو هبوط المبيعات.',
+              `كل دولار يُجمع من الطرح يُخصم منه ${fPct} سنتاً للبنك، فيتبقى ${(100 - fPct)} سنتاً لتغطية المشروع (${fmtMoney(net, 0)}) والمصاريف المباشرة (${fmtMoney(direct, 0)}) معاً. وبعد إيجاد إجمالي الطرح \\(X\\)، نقسمه على سعر الطرح لنعرف عدد الأسهم.`,
             whyFormula:
-              'لأن التوزيعات الممتازة \\(PD\\) تُدفع بعد الضريبة على عكس الفائدة \\(I\\)، نقسمها على \\((1 - T)\\) حتى تصبح جميع أرقام المقام بعملة "ما قبل الضريبة" مثل \\(\\text{EBIT}\\). ثم نضرب \\(\\text{DOL} \\times \\text{DFL}\\).',
+              'نجمع صافي المبلغ المطلوب + المصاريف المباشرة، ثم نقسم على \\((1 - f)\\) لإيجاد إجمالي الطرح \\(X\\)، ثم نقسم \\(X\\) على سعر الطرح \\(P_{\\text{offer}}\\) ونقرّب للأعلى لأقرب سهم صحيح.',
             howItConnects:
-              'بعد إيجاد \\(\\text{DTL}\\)، اضربها مباشرة في نسبة تغيّر المبيعات لتحصل على نسبة التغيّر المتوقعة في \\(\\text{EPS}\\).',
+              'الضرب في \\((1 + f)\\) أو نسيان المصاريف المباشرة يؤدي إلى إصدار عدد أسهم أقل من اللازم وعجز في صافي التمويل المطلوب.',
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Compute EBIT & DOL',
-            explanation: 'Subtract fixed operating costs from contribution margin.',
-            formulaLatex: `\\text{EBIT} = \\$${cmK.toLocaleString('en-US')}\\text{k} - \\$${fcK.toLocaleString('en-US')}\\text{k} = \\$${ebitK.toLocaleString('en-US')}\\text{k}, \\qquad \\text{DOL} = \\frac{${cmK}}{${ebitK}} = ${dol.toFixed(3)}`,
+            title: 'Compute Target Amount & Gross Proceeds (X)',
+            explanation: 'Add net proceeds and direct expenses, then divide by \\((1 - f)\\).',
+            formulaLatex: `\\text{Target} = ${fmtMoneyLatex(net, 0)} + ${fmtMoneyLatex(direct, 0)} = ${fmtMoneyLatex(target, 0)} \\implies X = \\frac{${fmtMoneyLatex(target, 0)}}{${(1 - f).toFixed(2)}} = ${fmtMoneyLatex(gross, 2)}`,
           },
           {
-            title: 'Compute DFL (With Preferred Dividend Tax Gross-Up)',
-            explanation: `Pre-tax preferred dividend burden is $${pdK}k / (1 - ${tax.toFixed(2)}) = $${pdPreTax.toFixed(2)}k.`,
-            formulaLatex: `\\text{DFL} = \\frac{${ebitK}}{${ebitK} - ${intK} - ${pdPreTax.toFixed(2)}} = ${dfl.toFixed(3)}`,
-          },
-          {
-            title: 'Multiply for DTL & Apply Sales Shock',
-            explanation:
-              'Multiply \\(\\text{DOL}\\) by \\(\\text{DFL}\\), then scale by the percentage change in sales.',
-            formulaLatex: `\\text{DTL} = ${dol.toFixed(3)} \\times ${dfl.toFixed(3)} = ${dtl.toFixed(3)} \\implies \\%\\Delta \\text{EPS} = ${dtl.toFixed(3)} \\times ${salesShock}\\% = +${epsChange.toFixed(2)}\\%`,
+            title: 'Divide Gross Proceeds by Offer Price',
+            explanation: 'Convert required gross proceeds into shares and round up to the nearest whole share.',
+            formulaLatex: `N_{\\text{shares}} = \\frac{${fmtMoneyLatex(gross, 2)}}{${fmtMoneyLatex(offerPrice, 2)}} = ${exactShares.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} \\approx ${fmtInt(shares)}\\text{ shares}`,
           },
         ],
         keyTakeaway:
-          'Preferred dividends are paid after tax, so always divide \\(PD\\) by \\((1 - T)\\) inside the \\(\\text{DFL}\\) and \\(\\text{DTL}\\) denominators.',
+          'Compute \\(\\text{Target} = \\text{Net} + \\text{Direct}\\), gross up by dividing by \\((1 - f)\\), and divide by \\(P_{\\text{offer}}\\) (rounding up to whole shares).',
       };
     },
   },
 
-  // 6B: Leverage — EBIT-EPS Indifference Point
+  // ============================================================================
+  // PATTERN 5 — UNDERWRITING & SYNDICATE (Mirrors Nexus Networks & Bank A Comp)
+  // (a) Offer Price, Net Proceeds, Mgmt Fee, UW Fee -> Total Spread & Selling Concession
+  // (b) Total Shares, Syndicate % shares, per-share fees, shares sold -> Bank Total Comp
+  // ============================================================================
   {
-    id: 'q-lev-indiff',
-    topicId: 'leverage_dtl_dfl',
-    title: 'EBIT–EPS Indifference Point',
-    difficulty: 'Intermediate',
+    id: 'q-uw-spread',
+    topicId: 'underwriting_syndicate',
+    corePattern: 5,
+    patternLabel: 'Pattern 5 · Underwriting & Syndicate',
+    title: 'Underwriting Spread & Selling Concession Breakdown',
+    difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
-      const rng = createRng(seed * 337 + 139);
-      const nBaseM = pick(rng, [1, 2, 2.5, 4]);
-      const capitalM = pick(rng, [8, 10, 12, 16, 20]);
-      const sharePrice = pick(rng, [20, 25, 40, 50]);
-      const nNewM = capitalM / sharePrice;
-      const nEqM = nBaseM + nNewM;
-      const debtRate = pick(rng, [6, 7, 8, 9]);
-      const interest = capitalM * 1_000_000 * (debtRate / 100);
-      const taxPct = pick(rng, [21, 25, 30]);
+      const rng = createRng(seed * 271 + 97);
+      const company = pick(rng, [
+        'Nexus Networks',
+        'Vector Telecom',
+        'ClearPath Systems',
+        'Aether Cloud',
+        'Orbit Data Corp.',
+      ]);
+      const pOffer = pick(rng, [40, 45, 50, 55, 60, 65]);
+      const spreadPct = pick(rng, [5, 6, 7, 8]);
+      const spread = Number((pOffer * (spreadPct / 100)).toFixed(2));
+      const pNet = Number((pOffer - spread).toFixed(2));
 
-      const ebitStar = (nEqM * interest) / nNewM;
+      const mgmt = Number((Math.round(spread * 0.18 * 20) / 20).toFixed(2));
+      const uw = Number((Math.round(spread * 0.36 * 20) / 20).toFixed(2));
+      const selling = Number((spread - mgmt - uw).toFixed(2));
 
-      const d1 = (nBaseM * interest) / nNewM;
-      const d2 = ebitStar * (1 - taxPct / 100);
-      const d3 = interest * (nEqM / nBaseM);
-      const d4 = ebitStar + interest;
+      const wrongNoMgmt = Number((spread - uw).toFixed(2));
+      const wrongNoUw = Number((spread - mgmt).toFixed(2));
+      const wrongAdded = Number((spread + mgmt + uw).toFixed(2));
+      const wrongNetSpread = Number((pNet * (spreadPct / 100)).toFixed(2));
+      const wrongNetSell = Number(Math.max(0.25, wrongNetSpread - mgmt - uw).toFixed(2));
+
+      const { options, correctLabel } = buildTextOptions(
+        `Spread ${fmtMoney(spread, 2)} · Sell ${fmtMoney(selling, 2)}`,
+        [
+          {
+            text: `Spread ${fmtMoney(spread, 2)} · Sell ${fmtMoney(wrongNoMgmt, 2)}`,
+            note: 'Subtracted only the Underwriting Fee and forgot to subtract the Management Fee',
+          },
+          {
+            text: `Spread ${fmtMoney(spread, 2)} · Sell ${fmtMoney(wrongNoUw, 2)}`,
+            note: 'Subtracted only the Management Fee and forgot to subtract the Underwriting Fee',
+          },
+          {
+            text: `Spread ${fmtMoney(wrongNetSpread, 2)} · Sell ${fmtMoney(wrongNetSell, 2)}`,
+            note: 'Applied spread percentage to \\(P_{\\text{net}}\\) instead of computing \\(P_{\\text{offer}} - P_{\\text{net}}\\)',
+          },
+          {
+            text: `Spread ${fmtMoney(spread, 2)} · Sell ${fmtMoney(wrongAdded, 2)}`,
+            note: 'Added fees to the gross spread instead of subtracting them',
+          },
+        ],
+        [
+          `Spread ${fmtMoney(spread + 0.3, 2)} · Sell ${fmtMoney(selling + 0.3, 2)}`,
+          `Spread ${fmtMoney(spread - 0.25, 2)} · Sell ${fmtMoney(Math.max(0.2, selling - 0.25), 2)}`,
+        ],
+        rng
+      );
+
+      return {
+        templateId: this.id,
+        variantSeed: seed,
+        topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
+        title: this.title,
+        difficulty: this.difficulty,
+        prompt: `${company} conducts a stock offering at an offer price of \\(P_{\\text{offer}}\\) = ${fmtMoney(pOffer, 2)} per share and receives net proceeds of \\(P_{\\text{net}}\\) = ${fmtMoney(pNet, 2)} per share. Within the underwriting spread, the management fee is ${fmtMoney(mgmt, 2)}/share and the underwriting fee is ${fmtMoney(uw, 2)}/share. What are the total gross spread per share and the selling concession per share?`,
+        instructorExample: {
+          title: 'Midterm 2 Deck Reference — Nexus Networks',
+          summary:
+            'In Nexus Networks (\\(P_{\\text{offer}}\\) = $55.00, \\(P_{\\text{net}}\\) = $51.70, Mgmt = $0.60, UW = $1.20), Total Spread = $55.00 − $51.70 = $3.30/share (6.00%) and Selling Concession = $3.30 − $0.60 − $1.20 = $1.50/share.',
+          formulaAnchorLatex:
+            '\\text{Total Spread} = P_{\\text{offer}} - P_{\\text{net}} = \\text{Mgmt Fee} + \\text{UW Fee} + \\text{Selling Concession}',
+        },
+        logicalExplanation: {
+          en: {
+            intuition:
+              'The gap between what investors pay (\\(P_{\\text{offer}}\\)) and what the issuing company receives (\\(P_{\\text{net}}\\)) is the total underwriting spread. That spread splits exhaustively into three buckets: Management Fee, Underwriting Fee, and Selling Concession.',
+            whyFormula:
+              `Subtract \\(P_{\\text{net}}\\) from \\(P_{\\text{offer}}\\) to find the total spread per share (${fmtMoney(spread, 2)}, or ${spreadPct.toFixed(2)}% of \\(P_{\\text{offer}}\\)), then subtract both given fees to isolate the selling concession.`,
+            howItConnects:
+              `The selling concession (${fmtMoney(selling, 2)}/share) is typically the largest slice of the spread because it compensates brokers for placing shares with investors.`,
+          },
+          ar: {
+            intuition:
+              'الفارق بين سعر الطرح للجمهور (\\(P_{\\text{offer}}\\)) وصافي ما تحصل عليه الشركة (\\(P_{\\text{net}}\\)) هو إجمالي عمولة الاكتتاب (Total Spread)، ويُقسّم بالكامل إلى ثلاثة أجزاء: أتعاب الإدارة، وأتعاب التعهد، وعمولة البيع.',
+            whyFormula:
+              `نطرح \\(P_{\\text{net}}\\) من \\(P_{\\text{offer}}\\) لإيجاد إجمالي العمولة (${fmtMoney(spread, 2)} بنسبة ${spreadPct.toFixed(2)}%)، ثم نطرح منه أتعاب الإدارة وأتعاب التعهد لنحصل على عمولة البيع (Selling Concession).`,
+            howItConnects:
+              `عمولة البيع (${fmtMoney(selling, 2)} للسهم) تمثل عادةً الحصة الأكبر من إجمالي العمولة لأنها تكافئ الجهد الفعلي لبيع الأسهم للمستثمرين.`,
+          },
+        },
+        options,
+        correctLabel,
+        steps: [
+          {
+            title: 'Compute Total Gross Spread (Dollars & % of Offer Price)',
+            explanation: 'Subtract issuer net price \\(P_{\\text{net}}\\) from public offer price \\(P_{\\text{offer}}\\).',
+            formulaLatex: `\\text{Total Spread} = ${fmtMoneyLatex(pOffer, 2)} - ${fmtMoneyLatex(pNet, 2)} = ${fmtMoneyLatex(spread, 2)}/\\text{sh} \\quad \\left(\\frac{${fmtMoneyLatex(spread, 2)}}{${fmtMoneyLatex(pOffer, 2)}} = ${spreadPct.toFixed(2)}\\%\\right)`,
+          },
+          {
+            title: 'Solve for Selling Concession per Share',
+            explanation: 'Subtract Management Fee and Underwriting Fee from the Total Gross Spread.',
+            formulaLatex: `\\text{Selling Concession} = ${fmtMoneyLatex(spread, 2)} - ${fmtMoneyLatex(mgmt, 2)} - ${fmtMoneyLatex(uw, 2)} = ${fmtMoneyLatex(selling, 2)}/\\text{sh}`,
+          },
+        ],
+        keyTakeaway:
+          'Gross Spread always equals \\(P_{\\text{offer}} - P_{\\text{net}} = \\text{Mgmt Fee} + \\text{UW Fee} + \\text{Selling Concession}\\).',
+      };
+    },
+  },
+
+  {
+    id: 'q-uw-syndicate',
+    topicId: 'underwriting_syndicate',
+    corePattern: 5,
+    patternLabel: 'Pattern 5 · Underwriting & Syndicate',
+    title: 'Syndicate Bank Total Compensation',
+    difficulty: 'Exam Challenge',
+    generate(seed: number): GeneratedQuestionInstance {
+      const rng = createRng(seed * 293 + 109);
+      const totalM = pick(rng, [6, 8, 10, 12]);
+      const totalShares = totalM * 1_000_000;
+      const split = pick(rng, [
+        { lead: 50, bankA: 30, bankB: 20 },
+        { lead: 45, bankA: 35, bankB: 20 },
+        { lead: 50, bankA: 25, bankB: 25 },
+        { lead: 40, bankA: 30, bankB: 30 },
+      ]);
+      const mgmt = pick(rng, [0.15, 0.2, 0.25]);
+      const uw = pick(rng, [0.4, 0.5, 0.6]);
+      const sell = pick(rng, [0.8, 0.9, 1.0, 1.1]);
+
+      const committedA = Math.round(totalShares * (split.bankA / 100));
+      const sellFraction = pick(rng, [0.7, 0.75, 0.8, 0.85]);
+      const soldA = Math.round((committedA * sellFraction) / 100_000) * 100_000;
+
+      const uwComp = committedA * uw;
+      const sellComp = soldA * sell;
+      const totalComp = uwComp + sellComp;
+
+      const d1 = totalComp + committedA * mgmt;
+      const d2 = committedA * (uw + sell);
+      const d3 = soldA * (uw + sell);
+      const d4 = committedA * (mgmt + uw + sell);
 
       const { options, correctLabel } = buildOptions(
-        ebitStar,
+        totalComp,
         [
-          { value: d1, note: 'Used debt-plan share count \\(N_B\\) instead of equity-plan share count \\(N_A\\) in numerator' },
-          { value: d2, note: 'Multiplied \\(\\text{EBIT}^*\\) by \\((1 - T)\\), forgetting that \\((1 - T)\\) cancels out' },
-          { value: d3, note: 'Divided by \\(N_{\\text{debt}}\\) instead of \\((N_{\\text{equity}} - N_{\\text{debt}})\\)' },
-          { value: d4, note: 'Added annual interest twice' },
+          { value: d1, note: 'Mistakenly paid Bank A a share of the Management Fee (Lead Manager takes 100% of Management Fee)' },
+          { value: d2, note: 'Applied Selling Concession to committed shares instead of actual shares sold' },
+          { value: d3, note: 'Applied Underwriting Fee to shares sold instead of committed allocation' },
+          { value: d4, note: 'Multiplied committed allocation by the entire gross spread including Management Fee' },
         ],
         (v) => fmtMoney(v, 0),
         rng,
@@ -1166,252 +1258,425 @@ export const EXAM_QUESTION_TEMPLATES: ExamQuestionTemplate[] = [
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `An all-equity firm with ${nBaseM} million shares needs $${capitalM} million for expansion. Plan A issues new shares at ${fmtMoney(sharePrice, 2)} each; Plan B issues $${capitalM} million of debt at ${debtRate}% annual interest. The tax rate is \\(T\\) = ${taxPct}%. At what level of \\(\\text{EBIT}^*\\) will both financing plans produce identical \\(\\text{EPS}\\)?`,
+        prompt: `An underwriting syndicate manages a ${fmtInt(totalShares)}-share equity offering with commitments split as follows: Lead Manager ${split.lead}%, Bank A ${split.bankA}%, and Bank B ${split.bankB}%. Per-share spread fees are: Management Fee = ${fmtMoney(mgmt, 2)}, Underwriting Fee = ${fmtMoney(uw, 2)}, and Selling Concession = ${fmtMoney(sell, 2)}. Bank A commits to its full ${split.bankA}% allocation and actually sells ${fmtInt(soldA)} shares to investors. What is Bank A’s total dollar compensation?`,
         instructorExample: {
-          title: 'Revision Reference — Indifference Point (Problem 6B)',
+          title: 'Midterm 2 Deck Reference — Syndicate Bank A Compensation',
           summary:
-            'In Problem 6B (1.0M base shares, $10M raised via 400k shares at $25 or 7% debt with $700k interest), cancelling \\((1 - T)\\) gives \\(\\text{EBIT}^*\\) = $2,450,000.',
+            'In Syndicate Bank A (8M shares, Lead 50% / Bank A 30% / Bank B 20%, $0.15 Mgmt / $0.50 UW / $0.90 Sell, Bank A sells 1.8M), Bank A gets $0 Mgmt + 2.4M × $0.50 ($1,200,000) + 1.8M × $0.90 ($1,620,000) = $2,820,000.',
           formulaAnchorLatex:
-            '\\frac{\\text{EBIT}^*}{N_A} = \\frac{\\text{EBIT}^* - I_B}{N_B} \\implies \\text{EBIT}^* = \\frac{N_A \\cdot I_B}{N_A - N_B}',
+            '\\text{Comp}_A = \\$0_{\\text{mgmt}} + (N_{\\text{committed}, A} \\times \\text{UW Fee}) + (N_{\\text{sold}, A} \\times \\text{Selling Concession})',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'The indifference point \\(\\text{EBIT}^*\\) is the exact crossover line between equity and debt financing: above it, debt wins because higher profits are shared across fewer shares; below it, equity wins by avoiding fixed interest.',
+              `Each fee rewards a distinct job: the Management Fee goes exclusively to the Lead Manager ($0 for Bank A), the Underwriting Fee pays Bank A for taking risk on its committed allocation (${fmtInt(committedA)} shares), and the Selling Concession pays Bank A strictly on shares it actually sells (${fmtInt(soldA)} shares).`,
             whyFormula:
-              'Setting \\(\\text{EPS}_A = \\text{EPS}_B\\) lets the common \\((1 - T)\\) factor cancel cleanly on both sides (when there is no preferred stock), leaving a one-step linear equation in \\(\\text{EBIT}^*\\).',
+              `Use two separate share counts: multiply committed shares (${fmtInt(committedA)}) by the underwriting fee (${fmtMoney(uw, 2)}), and multiply actual sold shares (${fmtInt(soldA)}) by the selling concession (${fmtMoney(sell, 2)}).`,
             howItConnects:
-              'Remember the algebraic shortcut: multiply the debt interest \\(I_B\\) by the larger equity-plan share count \\(N_A\\), then divide by the newly issued share difference \\((N_A - N_B)\\).',
+              'Never give a non-lead syndicate member any portion of the management fee, and never multiply selling concession by committed shares when actual sales differ.',
           },
           ar: {
             intuition:
-              'نقطة التساوي \\(\\text{EBIT}^*\\) هي الخط الفاصل بين التمويل بالأسهم والتمويل بالدين: فوقها يتفوق الدين لأن الأرباح الزائدة تتوزع على عدد أسهم أقل، وتحتها تتفوق الأسهم لأن الشركة تتجنب عبء الفائدة الثابت.',
+              `كل رسم يكافئ دوراً مختلفاً: أتعاب الإدارة تذهب حصرياً للمدير الرئيسي Lead Manager ($0 للبنك A)، وأتعاب التعهد تُدفع للبنك A مقابل تحمّله مخاطرة الحصة المتعهد بها (${fmtInt(committedA)} سهم)، أما عمولة البيع فتُدفع فقط على الأسهم التي باعها فعلياً (${fmtInt(soldA)} سهم).`,
             whyFormula:
-              'نساوي معادلة \\(\\text{EPS}\\) بين الخطتين، وبما أن معدل الضريبة \\((1 - T)\\) مضروب في كلا الطرفين دون وجود أسهم ممتازة، يُختصر تلقائياً وتبقى معادلة خطية بسيطة.',
+              `نستخدم رقمين مختلفين للأسهم: نضرب الأسهم المتعهد بها (${fmtInt(committedA)}) في أتعاب التعهد (${fmtMoney(uw, 2)})، ونضرب الأسهم المباعة فعلياً (${fmtInt(soldA)}) في عمولة البيع (${fmtMoney(sell, 2)}) ثم نجمعهما.`,
             howItConnects:
-              'تذكّر دائماً أن عدد الأسهم الجديدة في المقام هو الفارق \\((N_A - N_B)\\)، بينما نضرب الفائدة السنوية في إجمالي أسهم خطة الأسهم \\(N_A\\).',
+              'احذر من الفخين الأشهر: لا تعطِ البنك A أي نسبة من أتعاب الإدارة، ولا تحسب عمولة البيع على الأسهم المتعهد بها بدلاً من الأسهم المباعة فعلياً.',
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Find Share Counts & Annual Interest',
-            explanation:
-              'Plan A adds new shares; Plan B keeps existing shares and adds debt interest.',
-            formulaLatex: `N_A = ${nBaseM}\\text{M} + \\frac{\\$${capitalM}\\text{M}}{${fmtMoneyLatex(sharePrice, 0)}} = ${nEqM.toFixed(2)}\\text{M}, \\quad N_B = ${nBaseM}\\text{M}, \\quad I_B = ${fmtMoneyLatex(interest, 0)}`,
+            title: 'Assign Management Fee ($0 for Non-Lead Bank)',
+            explanation: 'Only the Lead Manager earns the Management Fee, so Bank A receives $0.',
+            formulaLatex: '\\text{Management Fee}_A = \\$0',
           },
           {
-            title: 'Solve EBIT–EPS Indifference Equation',
-            explanation:
-              'Equate EPS under both plans and cancel the common \\((1 - T)\\) factor.',
-            formulaLatex: `\\frac{\\text{EBIT}^*}{${nEqM.toFixed(2)}\\text{M}} = \\frac{\\text{EBIT}^* - ${fmtMoneyLatex(interest, 0)}}{${nBaseM}\\text{M}} \\implies \\text{EBIT}^* = \\frac{${nEqM.toFixed(2)}(${fmtMoneyLatex(interest, 0)})}{${nNewM.toFixed(2)}} = ${fmtMoneyLatex(ebitStar, 0)}`,
+            title: `Compute Underwriting Fee on ${split.bankA}% Committed Allocation`,
+            explanation: `Bank A commits to ${split.bankA}% × ${fmtInt(totalShares)} = ${fmtInt(committedA)} shares.`,
+            formulaLatex: `\\text{UW Fee}_A = ${fmtInt(committedA)} \\times ${fmtMoneyLatex(uw, 2)} = ${fmtMoneyLatex(uwComp, 0)}`,
+          },
+          {
+            title: 'Compute Selling Concession on Actual Shares Sold & Sum Total',
+            explanation: `Bank A actually sells ${fmtInt(soldA)} shares at ${fmtMoney(sell, 2)}/share.`,
+            formulaLatex: `\\text{Selling}_A = ${fmtInt(soldA)} \\times ${fmtMoneyLatex(sell, 2)} = ${fmtMoneyLatex(sellComp, 0)} \\implies \\text{Total}_A = ${fmtMoneyLatex(uwComp, 0)} + ${fmtMoneyLatex(sellComp, 0)} = ${fmtMoneyLatex(totalComp, 0)}`,
           },
         ],
         keyTakeaway:
-          'Above \\(\\text{EBIT}^*\\), debt financing delivers higher EPS; below \\(\\text{EBIT}^*\\), equity financing delivers higher EPS.',
+          'Management Fee = Lead Manager only; Underwriting Fee = Committed Shares; Selling Concession = Actual Shares Sold.',
       };
     },
   },
 
-  // 7A: Lease vs. Purchase — Ordinary Annuity NAL
+  // ============================================================================
+  // PATTERN 6A — LEVERAGE (DTL & DFL) (Mirrors Orion Manufacturing & Vertex Dynamics)
+  // Given: Units, Price, VC/unit, FC, Interest, Preferred Dividends, Tax Rate -> DTL
+  //   OR:  EBIT, Bond Principal & Coupon %, Preferred Stock, Tax Rate -> DFL
+  // ============================================================================
   {
-    id: 'q-nal-ordinary',
-    topicId: 'lease_vs_purchase',
-    title: 'Net Advantage to Leasing (NAL) Evaluation',
+    id: 'q-lev-dtl',
+    topicId: 'leverage_dtl_dfl',
+    corePattern: 6,
+    patternLabel: 'Pattern 6A · Leverage (DTL)',
+    title: 'Degree of Total Leverage (DTL) with Preferred Stock',
     difficulty: 'Core',
     generate(seed: number): GeneratedQuestionInstance {
+      const rng = createRng(seed * 313 + 127);
+      const company = pick(rng, [
+        'Orion Manufacturing',
+        'Apex Precision',
+        'Titan Industrial',
+        'Vanguard Robotics',
+        'Delta Fabrication',
+      ]);
+      const units = pick(rng, [15_000, 20_000, 25_000, 30_000]);
+      const price = pick(rng, [45, 50, 60, 75]);
+      const vc = pick(rng, [18, 20, 25, 30]);
+      const unitCm = price - vc;
+      const cm = units * unitCm;
+      const fcRatio = pick(rng, [0.3, 0.35, 0.4, 0.45]);
+      const fc = Math.round((cm * fcRatio) / 10_000) * 10_000;
+      const ebit = cm - fc;
+
+      const interest = pick(rng, [30_000, 40_000, 50_000, 60_000]);
+      const taxPct = pick(rng, [25, 30, 35, 40]);
+      const tax = taxPct / 100;
+      const pd = pick(rng, [9_000, 12_000, 15_000, 18_000]);
+
+      const pdPreTax = pd / (1 - tax);
+      const dol = cm / ebit;
+      const denom = ebit - interest - pdPreTax;
+      const dfl = ebit / denom;
+      const dtl = cm / denom;
+
+      const d1 = cm / (ebit - interest - pd);
+      const d2 = cm / (ebit - interest);
+      const d3 = dol + dfl;
+      const d4 = dol;
+
+      const { options, correctLabel } = buildOptions(
+        dtl,
+        [
+          { value: d1, note: 'Forgot to divide preferred dividends \\(PD\\) by \\((1 - T)\\)' },
+          { value: d2, note: 'Omitted preferred dividends from the \\(\\text{DTL}\\) denominator' },
+          { value: d3, note: 'Added \\(\\text{DOL} + \\text{DFL}\\) instead of multiplying \\(\\text{DOL} \\times \\text{DFL}\\)' },
+          { value: d4, note: 'Reported \\(\\text{DOL}\\) instead of \\(\\text{DTL}\\)' },
+        ],
+        (v) => `${v.toFixed(2)}×`,
+        rng,
+        0.18
+      );
+
+      return {
+        templateId: this.id,
+        variantSeed: seed,
+        topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
+        title: this.title,
+        difficulty: this.difficulty,
+        prompt: `${company} sells ${fmtInt(units)} units at ${fmtMoney(price, 2)}/unit with variable costs of ${fmtMoney(vc, 2)}/unit and fixed operating costs of ${fmtMoney(fc, 0)}. The company pays ${fmtMoney(interest, 0)} in annual interest expense and ${fmtMoney(pd, 0)} in annual preferred stock dividends, and faces a ${taxPct}% corporate tax rate. What is ${company}’s Degree of Total Leverage (\\(\\text{DTL}\\))?`,
+        instructorExample: {
+          title: 'Midterm 2 Deck Reference — Orion Manufacturing',
+          summary:
+            'In Orion Manufacturing (20,000 units @ $50, VC $20, FC $200,000, Interest $40,000, PD $12,000, Tax 40%), CM = $600,000, EBIT = $400,000, \\(PD/(1-T) = \\$20{,}000\\), giving \\(\\text{DOL} = 1.50\\), \\(\\text{DFL} = 1.18\\), and \\(\\text{DTL} = 1.76\\).',
+          formulaAnchorLatex:
+            '\\text{DTL} = \\text{DOL} \\times \\text{DFL} = \\frac{Q(P - v)}{Q(P - v) - FC - I - \\frac{PD}{1 - T}}',
+        },
+        logicalExplanation: {
+          en: {
+            intuition:
+              'Total leverage \\(\\text{DTL}\\) measures how strongly a 1% change in unit sales is amplified into a percentage change in \\(\\text{EPS}\\) by combining fixed operating costs and fixed financing claims.',
+            whyFormula:
+              'Preferred dividends \\(PD\\) are paid out of after-tax income, so divide \\(PD\\) by \\((1 - T)\\) to convert them into pre-tax EBIT dollars before subtracting them alongside interest \\(I\\).',
+            howItConnects:
+              'Compute \\(\\text{CM} = Q(P - v)\\), then \\(\\text{EBIT} = \\text{CM} - FC\\), and divide \\(\\text{CM}\\) by \\(\\text{EBIT} - I - PD/(1 - T)\\)—which identically equals \\(\\text{DOL} \\times \\text{DFL}\\).',
+          },
+          ar: {
+            intuition:
+              'تقيس الرافعة الكلية \\(\\text{DTL}\\) مدى تضخيم كل تغيّر بنسبة 1% في المبيعات إلى تغيّر في ربحية السهم \\(\\text{EPS}\\) نتيجة اجتماع التكاليف التشغيلية الثابتة مع الالتزامات التمويلية الثابتة.',
+            whyFormula:
+              'لأن توزيعات الأسهم الممتازة \\(PD\\) تُدفع بعد الضريبة على عكس الفائدة \\(I\\)، نقسم \\(PD\\) على \\((1 - T)\\) لتحويلها إلى قيمة ما قبل الضريبة قبل طرحها في المقام.',
+            howItConnects:
+              'نحسب هامش المساهمة \\(\\text{CM} = Q(P - v)\\) ثم \\(\\text{EBIT} = \\text{CM} - FC\\)، ثم نقسم \\(\\text{CM}\\) على \\(\\text{EBIT} - I - PD/(1 - T)\\) وهو يساوي تماماً \\(\\text{DOL} \\times \\text{DFL}\\).',
+          },
+        },
+        options,
+        correctLabel,
+        steps: [
+          {
+            title: 'Compute Contribution Margin (CM), EBIT & DOL',
+            explanation: `Unit contribution margin is ${fmtMoney(price, 2)} − ${fmtMoney(vc, 2)} = ${fmtMoney(unitCm, 2)}/unit.`,
+            formulaLatex: `\\text{CM} = ${fmtInt(units)}(${fmtMoneyLatex(unitCm, 2)}) = ${fmtMoneyLatex(cm, 0)}, \\quad \\text{EBIT} = ${fmtMoneyLatex(cm, 0)} - ${fmtMoneyLatex(fc, 0)} = ${fmtMoneyLatex(ebit, 0)} \\implies \\text{DOL} = ${dol.toFixed(3)}`,
+          },
+          {
+            title: 'Convert Preferred Dividends to Pre-Tax Equivalent & Compute DFL',
+            explanation: `Divide after-tax preferred dividends (${fmtMoney(pd, 0)}) by \\((1 - ${tax.toFixed(2)}) = ${(1 - tax).toFixed(2)}\\).`,
+            formulaLatex: `\\frac{PD}{1 - T} = \\frac{${fmtMoneyLatex(pd, 0)}}{${(1 - tax).toFixed(2)}} = ${fmtMoneyLatex(pdPreTax, 2)} \\implies \\text{DFL} = \\frac{${fmtMoneyLatex(ebit, 0)}}{${fmtMoneyLatex(ebit, 0)} - ${fmtMoneyLatex(interest, 0)} - ${fmtMoneyLatex(pdPreTax, 2)}} = ${dfl.toFixed(4)}`,
+          },
+          {
+            title: 'Compute Degree of Total Leverage (DTL)',
+            explanation: 'Multiply \\(\\text{DOL} \\times \\text{DFL}\\) (equivalently divide CM by the DFL denominator).',
+            formulaLatex: `\\text{DTL} = ${dol.toFixed(3)} \\times ${dfl.toFixed(4)} = \\frac{${fmtMoneyLatex(cm, 0)}}{${fmtMoneyLatex(denom, 2)}} = ${dtl.toFixed(4)} \\approx ${dtl.toFixed(2)}\\times`,
+          },
+        ],
+        keyTakeaway:
+          'Always gross up preferred dividends by \\((1 - T)\\) in the denominator and multiply \\(\\text{DOL} \\times \\text{DFL}\\) (never add them).',
+      };
+    },
+  },
+
+  {
+    id: 'q-lev-dfl',
+    topicId: 'leverage_dtl_dfl',
+    corePattern: 6,
+    patternLabel: 'Pattern 6A · Leverage (DFL)',
+    title: 'Degree of Financial Leverage (DFL) from Bonds & Preferred Stock',
+    difficulty: 'Core',
+    generate(seed: number): GeneratedQuestionInstance {
+      const rng = createRng(seed * 337 + 139);
+      const company = pick(rng, [
+        'Vertex Dynamics',
+        'Pinnacle Systems',
+        'Sterling Aerospace',
+        'Cobalt Logistics',
+        'Summit Medical',
+      ]);
+      const ebit = pick(rng, [80_000, 100_000, 120_000, 150_000, 200_000]);
+      const bondFace = pick(rng, [150_000, 200_000, 250_000, 300_000]);
+      const bondRate = pick(rng, [6, 7, 8, 9]);
+      const interest = bondFace * (bondRate / 100);
+
+      const prefShares = pick(rng, [1_500, 2_000, 2_500, 3_000]);
+      const prefDivPerShare = pick(rng, [3, 4, 5]);
+      const pd = prefShares * prefDivPerShare;
+      const taxPct = pick(rng, [25, 30, 35, 40]);
+      const tax = taxPct / 100;
+
+      const pdPreTax = pd / (1 - tax);
+      const denom = ebit - interest - pdPreTax;
+      const dfl = ebit / denom;
+
+      const d1 = ebit / (ebit - interest - pd);
+      const d2 = ebit / (ebit - interest);
+      const d3 = ebit / (ebit - interest * (1 - tax) - pd);
+      const d4 = (ebit - interest) / denom;
+
+      const { options, correctLabel } = buildOptions(
+        dfl,
+        [
+          { value: d1, note: 'Forgot to divide preferred dividends \\(PD\\) by \\((1 - T)\\)' },
+          { value: d2, note: 'Omitted preferred stock dividends from the \\(\\text{DFL}\\) denominator' },
+          { value: d3, note: 'Multiplied interest by \\((1 - T)\\) instead of dividing \\(PD\\) by \\((1 - T)\\)' },
+          { value: d4, note: 'Used \\(\\text{EBT}\\) instead of \\(\\text{EBIT}\\) in the numerator' },
+        ],
+        (v) => `${v.toFixed(2)}×`,
+        rng,
+        0.14
+      );
+
+      return {
+        templateId: this.id,
+        variantSeed: seed,
+        topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
+        title: this.title,
+        difficulty: this.difficulty,
+        prompt: `${company} generates operating income (\\(\\text{EBIT}\\)) of ${fmtMoney(ebit, 0)}. Its capital structure includes ${fmtMoney(bondFace, 0)} of corporate bonds carrying a ${bondRate.toFixed(1)}% annual coupon rate and ${fmtInt(prefShares)} shares of preferred stock paying a ${fmtMoney(prefDivPerShare, 2)} annual dividend per share. The corporate tax rate is \\(T\\) = ${taxPct}%. What is ${company}’s Degree of Financial Leverage (\\(\\text{DFL}\\))?`,
+        instructorExample: {
+          title: 'Midterm 2 Deck Reference — Vertex Dynamics',
+          summary:
+            'In Vertex Dynamics (EBIT $80,000, $150,000 bonds @ 8% → $12,000 \\(I\\), 2,000 pref sh @ $4 → $8,000 \\(PD\\), Tax 30%), \\(PD/(1-T) = \\$11{,}428.57\\), giving \\(\\text{DFL} = \\$80{,}000 / \\$56{,}571.43 = 1.41\\).',
+          formulaAnchorLatex:
+            '\\text{DFL} = \\frac{\\text{EBIT}}{\\text{EBIT} - I - \\frac{PD}{1 - T}}',
+        },
+        logicalExplanation: {
+          en: {
+            intuition:
+              '\\(\\text{DFL}\\) measures how strongly fixed financing obligations (bond interest and preferred stock dividends) magnify percentage changes in \\(\\text{EBIT}\\) into percentage changes in common \\(\\text{EPS}\\).',
+            whyFormula:
+              'First translate bond principal into annual interest (\\(I = \\text{Principal} \\times \\text{Coupon Rate}\\)) and preferred shares into total dividends (\\(PD\\)). Because interest is pre-tax while preferred dividends are paid after tax, divide \\(PD\\) by \\((1 - T)\\).',
+            howItConnects:
+              `A \\(\\text{DFL}\\) of ${dfl.toFixed(2)}× means every 1% change in \\(\\text{EBIT}\\) produces a ${dfl.toFixed(2)}% change in \\(\\text{EPS}\\) in the same direction.`,
+          },
+          ar: {
+            intuition:
+              'تقيس الرافعة المالية \\(\\text{DFL}\\) مدى تضخيم الالتزامات التمويلية الثابتة (فوائد السندات وتوزيعات الأسهم الممتازة) لتقلبات \\(\\text{EBIT}\\) عند انتقالها إلى ربحية السهم العادي \\(\\text{EPS}\\).',
+            whyFormula:
+              'نحسب أولاً الفائدة السنوية (قيمة السندات × معدل الكوبون) وتوزيعات الأسهم الممتازة الإجمالية \\(PD\\). وبما أن الفائدة قبل الضريبة بينما التوزيعات الممتازة بعد الضريبة، نقسم \\(PD\\) على \\((1 - T)\\).',
+            howItConnects:
+              `قيمة \\(\\text{DFL} = ${dfl.toFixed(2)}\\times\\) تعني أن كل تغيّر بنسبة 1% في \\(\\text{EBIT}\\) يؤدي إلى تغيّر بنسبة ${dfl.toFixed(2)}% في \\(\\text{EPS}\\) في نفس الاتجاه.`,
+          },
+        },
+        options,
+        correctLabel,
+        steps: [
+          {
+            title: 'Compute Annual Interest (I) & Preferred Dividends (PD)',
+            explanation: 'Use annual bond interest (not bond principal) and total preferred dividends.',
+            formulaLatex: `I = ${fmtMoneyLatex(bondFace, 0)} \\times ${bondRate.toFixed(1)}\\% = ${fmtMoneyLatex(interest, 0)}, \\qquad PD = ${fmtInt(prefShares)} \\times ${fmtMoneyLatex(prefDivPerShare, 2)} = ${fmtMoneyLatex(pd, 0)}`,
+          },
+          {
+            title: 'Gross Up Preferred Dividends to Pre-Tax Dollars',
+            explanation: `Divide ${fmtMoney(pd, 0)} by \\((1 - ${tax.toFixed(2)}) = ${(1 - tax).toFixed(2)}\\).`,
+            formulaLatex: `\\frac{PD}{1 - T} = \\frac{${fmtMoneyLatex(pd, 0)}}{${(1 - tax).toFixed(2)}} = ${fmtMoneyLatex(pdPreTax, 2)}`,
+          },
+          {
+            title: 'Compute Degree of Financial Leverage (DFL)',
+            explanation: 'Divide EBIT by pre-tax earnings available to common shareholders.',
+            formulaLatex: `\\text{DFL} = \\frac{${fmtMoneyLatex(ebit, 0)}}{${fmtMoneyLatex(ebit, 0)} - ${fmtMoneyLatex(interest, 0)} - ${fmtMoneyLatex(pdPreTax, 2)}} = \\frac{${fmtMoneyLatex(ebit, 0)}}{${fmtMoneyLatex(denom, 2)}} = ${dfl.toFixed(4)} \\approx ${dfl.toFixed(2)}\\times`,
+          },
+        ],
+        keyTakeaway:
+          'Never plug bond principal into \\(\\text{DFL}\\)—always compute annual interest \\(I\\) and divide preferred dividends \\(PD\\) by \\((1 - T)\\).',
+      };
+    },
+  },
+
+  // ============================================================================
+  // PATTERN 6B — LEASE VS. PURCHASE (NAL) (Mirrors MedTech Solutions)
+  // Given: Asset Cost, Life (straight-line to zero), Annual Lease Payment,
+  //        Tax Rate, Pre-tax Cost of Debt, Salvage Value
+  // Ask: NAL and Buy vs. Lease decision
+  // ============================================================================
+  {
+    id: 'q-nal-salvage',
+    topicId: 'lease_vs_purchase',
+    corePattern: 6,
+    patternLabel: 'Pattern 6B · Lease vs. Purchase (NAL)',
+    title: 'Lease vs. Purchase — NAL with Salvage Value & Decision',
+    difficulty: 'Exam Challenge',
+    generate(seed: number): GeneratedQuestionInstance {
       const rng = createRng(seed * 359 + 149);
-      const cost = pick(rng, [300_000, 400_000, 500_000, 600_000]);
+      const company = pick(rng, [
+        'MedTech Solutions',
+        'BioScan Diagnostics',
+        'Precision Imaging',
+        'Vanguard Clinic Systems',
+        'NovaLab Robotics',
+      ]);
+      const cost = pick(rng, [100_000, 120_000, 150_000, 200_000, 250_000]);
       const years = pick(rng, [4, 5]);
-      const rD = pick(rng, [6, 8, 10, 12]);
-      const taxPct = pick(rng, [20, 25, 30]);
+      const rD = pick(rng, [6, 8, 10]);
+      const taxPct = pick(rng, [25, 30, 35, 40]);
       const tax = taxPct / 100;
       const rAT = (rD / 100) * (1 - tax);
 
       const dep = cost / years;
       const dts = dep * tax;
+      const salvagePct = pick(rng, [0.08, 0.1, 0.12]);
+      const salvage = Math.round((cost * salvagePct) / 1000) * 1000;
+      const salvageAT = salvage * (1 - tax);
+
       const af = (1 - Math.pow(1 + rAT, -years)) / rAT;
-      const breakEvenL = (cost / af - dts) / (1 - tax);
-      const offsetFactor = pick(rng, [0.92, 0.95, 1.04, 1.07]);
-      const leasePay = Math.round((breakEvenL * offsetFactor) / 1000) * 1000;
+      const pvSalvage = salvageAT / Math.pow(1 + rAT, years);
+
+      // Calibrate lease payment cleanly above or below break-even so ~half Lease and ~half Buy
+      const breakEvenL = ((cost - pvSalvage) / af - dts) / (1 - tax);
+      const offsetFactor = pick(rng, [0.91, 0.94, 1.05, 1.08]);
+      let leasePay = Math.round((breakEvenL * offsetFactor) / 500) * 500;
+
+      const calcNal = (l: number) => cost - (l * (1 - tax) + dts) * af - pvSalvage;
+      if (Math.abs(calcNal(leasePay)) < 600) {
+        leasePay += offsetFactor < 1 ? -1000 : 1000;
+      }
 
       const leaseAT = leasePay * (1 - tax);
       const annualOutflow = leaseAT + dts;
-      const nal = cost - annualOutflow * af;
+      const pvAnnual = annualOutflow * af;
+      const nal = cost - pvAnnual - pvSalvage;
 
       const afPreTax = (1 - Math.pow(1 + rD / 100, -years)) / (rD / 100);
-      const d1 = cost - annualOutflow * afPreTax;
-      const d2 = cost - leaseAT * af;
-      const d3 = cost - (leasePay + dts) * af;
-      const d4 = cost - (leaseAT - dts) * af;
+      const d1 = cost - pvAnnual; // Omitted salvage value completely
+      const d2 = cost - annualOutflow * afPreTax - salvageAT / Math.pow(1 + rD / 100, years); // Pre-tax discount rate
+      const d3 = cost - pvAnnual - salvage / Math.pow(1 + rAT, years); // Forgot to tax salvage value
+      const d4 = cost - leaseAT * af - pvSalvage; // Omitted lost depreciation tax shield
 
       const { options, correctLabel } = buildOptions(
         nal,
         [
-          { value: d1, note: 'Discounted at pre-tax \\(r_D\\) instead of after-tax \\(r_D(1 - T)\\)' },
-          { value: d2, note: 'Omitted lost depreciation tax shields \\(D \\cdot T\\)' },
-          { value: d3, note: 'Forgot that lease payments are tax-deductible' },
-          { value: d4, note: 'Treated depreciation tax shield as a benefit of leasing instead of a lost benefit' },
+          { value: d1, note: 'Omitted lost after-tax salvage value at Year ' + years },
+          { value: d2, note: 'Discounted at pre-tax \\(r_D\\) instead of after-tax \\(r_D(1 - T)\\)' },
+          { value: d3, note: 'Forgot to tax salvage value by \\((1 - T)\\) even though ending book value is $0' },
+          { value: d4, note: 'Omitted lost annual depreciation tax shields \\(D \\cdot T\\)' },
         ],
         (v) => `${fmtMoney(v, 0)} (${v >= 0 ? 'Lease' : 'Buy'})`,
         rng,
-        6500
+        2_500
       );
 
       return {
         templateId: this.id,
         variantSeed: seed,
         topicId: this.topicId,
+        corePattern: this.corePattern,
+        patternLabel: this.patternLabel,
         title: this.title,
         difficulty: this.difficulty,
-        prompt: `A company needs equipment costing \\(I_0\\) = ${fmtMoney(cost, 0)} that will be depreciated straight-line to zero over ${years} years with zero salvage value. A ${years}-year lease requires end-of-year pre-tax payments of \\(L\\) = ${fmtMoney(leasePay, 0)}. The firm’s pre-tax secured borrowing rate is \\(r_D\\) = ${rD}% and its tax rate is \\(T\\) = ${taxPct}%. What is the Net Advantage to Leasing (\\(\\text{NAL}\\)) and optimal decision?`,
+        prompt: `${company} needs equipment costing \\(I_0\\) = ${fmtMoney(cost, 0)} that will be depreciated straight-line to zero over ${years} years (${fmtMoney(dep, 0)}/year). At the end of Year ${years}, the equipment has an expected market salvage value of ${fmtMoney(salvage, 0)}. Alternatively, ${company} can sign a ${years}-year lease requiring end-of-year pre-tax payments of \\(L\\) = ${fmtMoney(leasePay, 0)}/year. The corporate tax rate is \\(T\\) = ${taxPct}% and the pre-tax cost of secured debt is \\(r_D\\) = ${rD.toFixed(1)}%. What is the Net Advantage to Leasing (\\(\\text{NAL}\\)) and optimal decision?`,
         instructorExample: {
-          title: 'Revision Reference — Ordinary NAL Decision (Problem 7A)',
+          title: 'Midterm 2 Deck Reference — MedTech Solutions (NAL with Salvage)',
           summary:
-            'In Problem 7A ($400,000 MRI, $115,000 lease, 4 years, \\(r_D\\) = 8%, \\(T\\) = 25%), discounting $111,250 annual outflows at \\(r_{\\text{AT}}\\) = 6% yields \\(\\text{NAL}\\) = +$14,507 > 0 (Lease).',
+            'In MedTech Solutions ($100,000 scanner, 5-yr SL to $0, $24,000 lease, 30% tax, 8% \\(r_D\\), $8,000 salvage), \\(r_{\\text{AT}} = 5.60\\%\\), PV annual outflows = $97,096.07, PV after-tax salvage = $4,264.50, giving \\(\\text{NAL} = -\\$1{,}360.58 < 0 \\implies \\text{Buy}\\).',
           formulaAnchorLatex:
-            '\\text{NAL} = I_0 - \\big[L(1 - T) + D \\cdot T\\big] \\cdot \\text{AF}_{n, r_D(1-T)}',
+            '\\text{NAL} = I_0 - \\big[L(1 - T) + D \\cdot T\\big] \\cdot \\text{AF}_{n, r_D(1-T)} - \\frac{S_n(1 - T)}{(1 + r_D(1-T))^n}',
         },
         logicalExplanation: {
           en: {
             intuition:
-              'Leasing saves the purchase price \\(I_0\\) today, but commits you each year to two cash drains: the after-tax lease rent \\(L(1 - T)\\) plus the lost depreciation tax shield \\(D \\cdot T\\) you surrender by not owning the asset.',
+              `Leasing saves the purchase price \\(I_0\\) today, but commits the firm to three outflows relative to buying: (1) after-tax lease payments \\(L(1 - T)\\), (2) lost annual depreciation tax shields \\(D \\cdot T\\), and (3) the lost after-tax salvage proceeds \\(S_n(1 - T)\\) at the end of Year ${years}.`,
             whyFormula:
-              'Because a non-cancelable financial lease substitutes directly for secured debt, discount the contractual annual cash outflows at the after-tax cost of debt \\(r_D(1 - T)\\) and compare their PV against \\(I_0\\).',
+              `Because the asset is depreciated straight-line to $0 book value, the entire Year-${years} salvage value is taxable, leaving \\(S_n(1 - T)\\) = ${fmtMoney(salvageAT, 0)} after tax. Discount ALL incremental lease flows at the after-tax cost of debt \\(r_{\\text{AT}} = r_D(1 - T) = ${(rAT * 100).toFixed(2)}\\%\\).`,
             howItConnects:
-              'If \\(\\text{NAL} > 0\\), the present value of lease costs is smaller than buying outright, so Lease; if \\(\\text{NAL} < 0\\), Buy with secured borrowing.',
+              'Decision Rule: If \\(\\text{NAL} > 0\\), leasing beats buying (Lease); if \\(\\text{NAL} < 0\\), borrowing and purchasing creates more value (Buy).',
           },
           ar: {
             intuition:
-              'الاستئجار يوفّر لك دفع ثمن الآلة اليوم (\\(I_0\\))، لكنه يحمّلك سنوياً شيئين: دفع الإيجار بعد الوفورات الضريبية \\(L(1 - T)\\)، بالإضافة إلى ضياع الوفر الضريبي للإهلاك \\(D \\cdot T\\) الذي كان سيحصل عليه المالك.',
+              `الاستئجار يوفّر عليك ثمن الشراء \\(I_0\\) اليوم، لكنه يحمّلك ثلاثة بنود مقارنة بالشراء: (1) الإيجار السنوي بعد الضريبة \\(L(1 - T)\\)، و(2) الوفر الضريبي المفقود للإهلاك \\(D \\cdot T\\)، و(3) قيمة الخردة المفقودة بعد الضريبة \\(S_n(1 - T)\\) في نهاية السنة ${years}.`,
             whyFormula:
-              'لأن الإيجار بديل مباشر للاقتراض المضمون، نخصم التدفقات السنوية بسعر الفائدة بعد الضريبة \\(r_D(1 - T)\\) ثم نقارن القيمة الحالية للتكاليف مع ثمن الشراء الذي وفّرناه اليوم.',
+              `بما أن الأصل يُستهلك بالكامل حتى قيمة دفترية صفر، يخضع كامل مبلغ الخردة للضريبة فيتبقى \\(S_n(1 - T)\\) = ${fmtMoney(salvageAT, 0)}. ونخصم جميع التدفقات بمعدل الدين بعد الضريبة \\(r_{\\text{AT}} = r_D(1 - T) = ${(rAT * 100).toFixed(2)}\\%\\).`,
             howItConnects:
-              'إذا كان الناتج \\(\\text{NAL} > 0\\) فهذا يعني أن الاستئجار أرخص من الشراء فنختار Lease؛ وإذا كان \\(\\text{NAL} < 0\\) فالشراء أرخص فنختار Buy.',
+              'قاعدة القرار: إذا كانت \\(\\text{NAL} > 0\\) فالقرار هو الاستئجار (Lease)، وإذا كانت \\(\\text{NAL} < 0\\) فالقرار هو الشراء (Buy).',
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Compute After-Tax Discount Rate & Annuity Factor',
-            explanation: 'Discount incremental lease cash flows at \\(r_{\\text{AT}} = r_D(1 - T)\\).',
-            formulaLatex: `r_{\\text{AT}} = ${rD}\\%(1 - ${tax.toFixed(2)}) = ${(rAT * 100).toFixed(2)}\\%, \\qquad \\text{AF}_{${years},${(rAT * 100).toFixed(2)}\\%} = ${af.toFixed(4)}`,
+            title: 'Compute After-Tax Cost of Debt & Annuity Factor',
+            explanation: 'Discount all lease cash flows at \\(r_{\\text{AT}} = r_D(1 - T)\\).',
+            formulaLatex: `r_{\\text{AT}} = ${rD.toFixed(1)}\\%(1 - ${tax.toFixed(2)}) = ${(rAT * 100).toFixed(2)}\\%, \\qquad \\text{AF}_{${years},${(rAT * 100).toFixed(2)}\\%} = ${af.toFixed(5)}`,
           },
           {
-            title: 'Calculate Annual Incremental Lease Outflows',
-            explanation: 'Include after-tax lease rent plus lost annual depreciation tax shield.',
-            formulaLatex: `L(1-T) = ${fmtMoneyLatex(leasePay, 0)}(${(1 - tax).toFixed(2)}) = ${fmtMoneyLatex(leaseAT, 0)}, \\quad D\\cdot T = ${fmtMoneyLatex(dep, 0)}(${tax.toFixed(2)}) = ${fmtMoneyLatex(dts, 0)}`,
+            title: 'Compute Annual Incremental Lease Outflows',
+            explanation: 'Add after-tax lease payment and lost annual depreciation tax shield.',
+            formulaLatex: `L(1-T) = ${fmtMoneyLatex(leaseAT, 0)}, \\quad D\\cdot T = ${fmtMoneyLatex(dep, 0)}(${tax.toFixed(2)}) = ${fmtMoneyLatex(dts, 0)} \\implies \\text{Annual Outflow} = ${fmtMoneyLatex(annualOutflow, 0)}/\\text{yr}`,
           },
           {
-            title: 'Compute NAL & Decision',
-            explanation: 'Subtract PV of annual lease outflows from saved purchase cost \\(I_0\\).',
-            formulaLatex: `\\text{NAL} = ${fmtMoneyLatex(cost, 0)} - (${fmtMoneyLatex(annualOutflow, 0)} \\times ${af.toFixed(4)}) = ${fmtMoneyLatex(nal, 0)} \\implies \\text{${nal >= 0 ? 'LEASE' : 'BUY'}}`,
+            title: `Discount Annual Outflows & Lost After-Tax Year-${years} Salvage`,
+            explanation: `Since ending book value is $0, after-tax salvage is ${fmtMoney(salvage, 0)} × (1 − ${tax.toFixed(2)}) = ${fmtMoney(salvageAT, 0)}.`,
+            formulaLatex: `\\text{PV}_{\\text{annual}} = ${fmtMoneyLatex(pvAnnual, 2)}, \\qquad \\text{PV}_{\\text{salvage}} = \\frac{${fmtMoneyLatex(salvageAT, 0)}}{(1 + ${rAT.toFixed(4)})^{${years}}} = ${fmtMoneyLatex(pvSalvage, 2)}`,
+          },
+          {
+            title: 'Compute NAL & Final Buy vs. Lease Decision',
+            explanation: 'Subtract both present value outflows from saved purchase cost \\(I_0\\).',
+            formulaLatex: `\\text{NAL} = ${fmtMoneyLatex(cost, 0)} - ${fmtMoneyLatex(pvAnnual, 2)} - ${fmtMoneyLatex(pvSalvage, 2)} = ${fmtMoneyLatex(nal, 2)} \\implies \\textbf{${nal >= 0 ? 'LEASE' : 'BUY'}}`,
           },
         ],
-        keyTakeaway: `Decision Rule: \\(\\text{NAL} > 0\\) means LEASE; \\(\\text{NAL} < 0\\) means BUY. Always discount at \\(r_D(1 - T)\\) = ${(rAT * 100).toFixed(2)}%.`,
+        keyTakeaway: `Decision Rule: \\(\\text{NAL} > 0\\) → Lease; \\(\\text{NAL} < 0\\) → Buy. Always discount at \\(r_D(1 - T)\\) = ${(rAT * 100).toFixed(2)}% and include taxed salvage \\(S_n(1 - T)\\).`,
       };
     },
   },
 
-  // 7B: Lease vs. Purchase — Break-Even Pre-Tax Lease Payment
-  {
-    id: 'q-nal-breakeven',
-    topicId: 'lease_vs_purchase',
-    title: 'Break-Even Pre-Tax Annual Lease Payment',
-    difficulty: 'Exam Challenge',
-    generate(seed: number): GeneratedQuestionInstance {
-      const rng = createRng(seed * 383 + 163);
-      const cost = pick(rng, [240_000, 320_000, 450_000, 500_000, 600_000]);
-      const years = pick(rng, [4, 5]);
-      const rD = pick(rng, [8, 10, 12]);
-      const taxPct = pick(rng, [20, 25, 30]);
-      const tax = taxPct / 100;
-      const rAT = (rD / 100) * (1 - tax);
-
-      const dep = cost / years;
-      const dts = dep * tax;
-      const af = (1 - Math.pow(1 + rAT, -years)) / rAT;
-
-      const annualTotalBreakEven = cost / af;
-      const leaseATBreakEven = annualTotalBreakEven - dts;
-      const leasePreTaxBreakEven = leaseATBreakEven / (1 - tax);
-
-      const d1 = leaseATBreakEven;
-      const d2 = annualTotalBreakEven / (1 - tax);
-      const afPreTax = (1 - Math.pow(1 + rD / 100, -years)) / (rD / 100);
-      const d3 = (cost / afPreTax - dts) / (1 - tax);
-      const d4 = annualTotalBreakEven;
-
-      const { options, correctLabel } = buildOptions(
-        leasePreTaxBreakEven,
-        [
-          { value: d1, note: 'Reported after-tax lease payment instead of pre-tax payment \\(L^*\\)' },
-          { value: d2, note: 'Omitted lost depreciation tax shield before dividing by \\((1 - T)\\)' },
-          { value: d3, note: 'Used pre-tax cost of debt \\(r_D\\) instead of \\(r_D(1 - T)\\)' },
-          { value: d4, note: 'Reported total annual cash flow without adjusting for taxes' },
-        ],
-        (v) => fmtMoney(v, 0),
-        rng,
-        4200
-      );
-
-      return {
-        templateId: this.id,
-        variantSeed: seed,
-        topicId: this.topicId,
-        title: this.title,
-        difficulty: this.difficulty,
-        prompt: `A firm is evaluating a ${years}-year end-of-year lease on a ${fmtMoney(cost, 0)} machine (straight-line depreciated to zero over ${years} years, zero salvage). Its pre-tax borrowing cost is \\(r_D\\) = ${rD}% and its tax rate is \\(T\\) = ${taxPct}%. What is the maximum pre-tax annual lease payment \\(L^*\\) the firm would be willing to pay?`,
-        instructorExample: {
-          title: 'Revision Reference — Solving for Break-Even Rent (Problem 7A)',
-          summary:
-            'In Problem 7A ($400,000 asset, 4 years, \\(r_{\\text{AT}}\\) = 6%), dividing $400,000 by \\(\\text{AF} = 3.46511\\) gives $115,436.60 total outflow; subtracting $25,000 DTS and dividing by 0.75 yields \\(L^*\\) = $120,582.',
-          formulaAnchorLatex:
-            'L^*(1 - T) + D \\cdot T = \\frac{I_0}{\\text{AF}_{n, r_{\\text{AT}}}} \\implies L^* = \\frac{I_0/\\text{AF} - D \\cdot T}{1 - T}',
-        },
-        logicalExplanation: {
-          en: {
-            intuition:
-              'The maximum acceptable lease payment is the exact rent that makes leasing and buying tie (\\(\\text{NAL} = 0\\))—even one dollar above this cap makes buying cheaper.',
-            whyFormula:
-              'Work backward from \\(\\text{NAL} = 0\\): divide \\(I_0\\) by the after-tax annuity factor to get the maximum total annual outflow, then subtract the lost depreciation tax shield \\(D \\cdot T\\) to isolate the after-tax rent.',
-            howItConnects:
-              'Don’t stop early: lease contracts quote pre-tax rent, so the final step divides the after-tax rent by \\((1 - T)\\) to obtain the break-even pre-tax quote \\(L^*\\).',
-          },
-          ar: {
-            intuition:
-              'أقصى إيجار تقبله الشركة هو الإيجار الذي يجعل الاستئجار والشراء متساويين تماماً (\\(\\text{NAL} = 0\\))؛ أي دولار إضافي فوق هذا الرقم يجعل الشراء أفضل.',
-            whyFormula:
-              'نبدأ بالعكس من \\(\\text{NAL} = 0\\): نقسم ثمن الآلة \\(I_0\\) على معامل الدفعة السنوية لنعرف أقصى تدفق سنوي كلي، ثم نطرح منه الوفر الضريبي المفقود للإهلاك \\(D \\cdot T\\) ليتبقى الإيجار بعد الضريبة.',
-            howItConnects:
-              'الخطوة الأخيرة حاسمة: لأن السؤال يطلب الإيجار "قبل الضريبة" (Pre-Tax Lease Quote)، لا بد أن نقسم الإيجار بعد الضريبة على \\((1 - T)\\) لنعيده إلى قيمته الإجمالية.',
-          },
-        },
-        options,
-        correctLabel,
-        steps: [
-          {
-            title: 'Set NAL = 0 Using After-Tax Discount Rate',
-            explanation: `At \\(r_{\\text{AT}}\\) = ${(rAT * 100).toFixed(2)}%, the ${years}-year annuity factor is ${af.toFixed(4)}.`,
-            formulaLatex: `\\text{Annual Total Outflow}^* = \\frac{${fmtMoneyLatex(cost, 0)}}{${af.toFixed(4)}} = ${fmtMoneyLatex(annualTotalBreakEven, 2)}`,
-          },
-          {
-            title: 'Isolate After-Tax Rent & Gross Up to Pre-Tax L*',
-            explanation: `Subtract lost depreciation tax shield (\\(D \\cdot T\\) = ${fmtMoney(dts, 0)}) and divide by \\((1 - T)\\).`,
-            formulaLatex: `L^*(${(1 - tax).toFixed(2)}) = ${fmtMoneyLatex(annualTotalBreakEven, 2)} - ${fmtMoneyLatex(dts, 0)} = ${fmtMoneyLatex(leaseATBreakEven, 2)} \\implies L^* = \\frac{${fmtMoneyLatex(leaseATBreakEven, 2)}}{${(1 - tax).toFixed(2)}} = ${fmtMoneyLatex(leasePreTaxBreakEven, 0)}`,
-          },
-        ],
-        keyTakeaway:
-          'Break-even lease rentals always require subtracting lost DTS first, then dividing by \\((1 - T)\\) to obtain the pre-tax rental quote.',
-      };
-    },
-  },
-
-  // Full Curriculum 8: WACC
+  // ============================================================================
+  // FULL CURRICULUM ADDITIONAL CHAPTER TEMPLATES (Chapters 13 & 19)
+  // ============================================================================
   {
     id: 'q-wacc-calc',
     topicId: 'wacc_cost_of_capital',
@@ -1499,7 +1764,6 @@ export const EXAM_QUESTION_TEMPLATES: ExamQuestionTemplate[] = [
     },
   },
 
-  // Full Curriculum 9: Payout Policy
   {
     id: 'q-payout-repurchase',
     topicId: 'dividend_payout',
@@ -1564,32 +1828,26 @@ export const EXAM_QUESTION_TEMPLATES: ExamQuestionTemplate[] = [
             whyFormula:
               'نحسب عدد الأسهم المشتراة بقسمة مبلغ الشراء على سعر السهم، ثم نطرحه من إجمالي الأسهم السابقة ونعيد قسمة صافي الربح.',
             howItConnects:
-              'تذكّر القاعدة النظرية: ارتفاع \\(\\text{EPS}\\) هنا أثر محاسبي ولا يرفع سعر السهم تلقائياً في سوق كفء لأن النقدية غادرت الشركة.',
+              'تذكّر القاعدة النظرية: ارتفاع \\(\\text{EPS}\\) هنا ميكانيكي فقط، لأن سعر السهم في السوق المثالي لا يتغير نظراً لخروج نفس القيمة من النقدية.',
           },
         },
         options,
         correctLabel,
         steps: [
           {
-            title: 'Calculate Retired & Remaining Shares',
-            explanation: 'Divide repurchase cash by current share price.',
-            formulaLatex: `N_{\\text{rep}} = \\frac{\\$${buybackM}\\text{M}}{${fmtMoneyLatex(price, 2)}} = ${sharesRep.toFixed(3)}\\text{M} \\implies N_{\\text{new}} = ${remainingShares.toFixed(3)}\\text{M}`,
+            title: 'Compute Retired Shares',
+            explanation: 'Divide buyback cash by current market share price.',
+            formulaLatex: `N_{\\text{rep}} = \\frac{\\$${buybackM}\\text{M}}{${fmtMoneyLatex(price, 2)}} = ${sharesRep.toFixed(3)}\\text{M shares}`,
           },
           {
-            title: 'Compute Post-Repurchase EPS',
-            explanation: 'Divide unchanged net income by remaining shares.',
-            formulaLatex: `\\text{EPS}_{\\text{new}} = \\frac{\\$${netIncomeM}\\text{M}}{${remainingShares.toFixed(3)}\\text{M}} = ${fmtMoneyLatex(newEps, 2)}`,
+            title: 'Divide Net Income by Remaining Shares',
+            explanation: 'Remaining share count equals existing shares minus retired shares.',
+            formulaLatex: `\\text{EPS}_{\\text{new}} = \\frac{\\$${netIncomeM}\\text{M}}{${sharesM}\\text{M} - ${sharesRep.toFixed(3)}\\text{M}} = ${fmtMoneyLatex(newEps, 2)}`,
           },
         ],
-        keyTakeaway: `EPS rises from ${fmtMoney(oldEps, 2)} to ${fmtMoney(newEps, 2)}, while share price stays ${fmtMoney(price, 2)} in perfect capital markets.`,
+        keyTakeaway:
+          'Using idle cash to repurchase shares mechanically raises \\(\\text{EPS}\\) by shrinking the denominator without creating operating value.',
       };
     },
   },
 ];
-
-export function generateQuestionSet(
-  templates: ExamQuestionTemplate[],
-  seedMap: Record<string, number>
-): GeneratedQuestionInstance[] {
-  return templates.map((tpl) => tpl.generate(seedMap[tpl.id] ?? 1));
-}
